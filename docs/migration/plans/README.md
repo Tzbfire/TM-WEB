@@ -1,0 +1,67 @@
+# Web 化迁移总计划目录清单
+
+> 来源：`tianming-novel-ai-writer-web-migration-plan.md`。本目录将原完整迁移手册拆成阶段化执行计划，便于多 agent 并行开发、验收和追踪。
+
+## 总体目标
+
+将旧 `.NET 8 + WPF` 桌面端 AI 小说创作系统迁移为可上线、多用户、后台长任务可持续运行的 Web 产品。
+
+已确认技术选型：
+
+- 前端：`Next.js + TypeScript`
+- 后端：`FastAPI + Celery`
+- 数据库：`PostgreSQL`
+- 缓存 / 队列 / 事件：`Redis`
+- 部署：优先 `Docker Compose`
+- 多用户：首版账号隔离
+- 包管理：前端使用 `pnpm`
+- 隔离要求：Python 使用 `.venv` / 容器 venv，Node 使用 pnpm，基础设施使用 Docker Compose，测试数据不得污染系统环境或旧项目真实 `Storage/`
+
+## 阶段计划目录
+
+| 阶段 | 文档 | 目标 | 状态 |
+| --- | --- | --- | --- |
+| Phase 0 | [00-迁移基线与基础设施计划](./00-迁移基线与基础设施计划.md) | 建立仓库结构、隔离环境、Docker Compose、基础 CI 和开发规范 | 已部分完成 |
+| Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 待开始 |
+| Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 待开始 |
+| Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 待开始 |
+| Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 待开始 |
+| Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 待开始 |
+| Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 待开始 |
+| Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 待开始 |
+| Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 待开始 |
+
+## 推荐执行顺序
+
+1. Phase 0 先补齐后端 / worker / infra 骨架。
+2. Phase 1 建立数据库和导入基础，否则后续功能无主数据源。
+3. Phase 2 打通后台长任务和事件流，这是 Web 化核心能力。
+4. Phase 3 迁移 Prompt / Skill / Provider，使 AI 调用具备真实业务上下文。
+5. Phase 4 到 Phase 6 逐步迁移小说生产链路。
+6. Phase 7 恢复并增强 Agent / Tool 能力。
+7. Phase 8 做上线级质量、安全和运维闭环。
+
+## 并行开发规则
+
+- 并行分析任务可使用只读子代理。
+- 并行实现任务必须使用独立 worktree / 分支，主代理负责汇总、审查和合并。
+- 不同代理不得并行修改同一文件。
+- 修改公共 schema / API contract 前必须先同步设计。
+- 每个阶段关闭前必须完成对应验收清单。
+
+## 当前一阶段实际进度
+
+已经完成并提交：
+
+- `apps/web` Next.js 前端骨架。
+- `pnpm` workspace 与锁文件。
+- 前端页面入口、任务中心、Agent 控制台、API 类型、SSE hook。
+- `pnpm --filter @tm-web/web build` 验证通过。
+
+尚未完成：
+
+- FastAPI / Celery / Docker Compose 后端基础设施。
+- PostgreSQL / Redis / MinIO 本地编排。
+- Alembic 与数据库模型。
+
+因此下一步应继续 Phase 0 的后端与基础设施部分，然后进入 Phase 1。
