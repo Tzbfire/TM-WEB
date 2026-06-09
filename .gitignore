@@ -1,1 +1,5 @@
 tianming-novel-ai-writer/
+
+# 前端依赖与构建产物
+apps/web/node_modules/
+apps/web/.next/

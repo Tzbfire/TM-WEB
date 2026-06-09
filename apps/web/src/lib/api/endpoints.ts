@@ -1,0 +1,20 @@
+export const endpoints = {
+  health: "/api/health",
+  login: "/api/auth/login",
+  me: "/api/auth/me",
+  projects: "/api/projects",
+  project: (projectId: string) => `/api/projects/${projectId}`,
+  prompts: "/api/prompts",
+  prompt: (templateId: string) => `/api/prompts/${templateId}`,
+  providers: "/api/ai/providers",
+  models: "/api/ai/models",
+  usage: "/api/ai/usage",
+  tasks: "/api/tasks",
+  task: (jobId: string) => `/api/tasks/${jobId}`,
+  taskEvents: (jobId: string) => `/api/tasks/${jobId}/events`,
+  taskCancel: (jobId: string) => `/api/tasks/${jobId}/cancel`,
+  taskRetry: (jobId: string) => `/api/tasks/${jobId}/retry`,
+  agentRuns: "/api/agent/runs",
+  agentRun: (runId: string) => `/api/agent/runs/${runId}`,
+  agentRunEvents: (runId: string) => `/api/agent/runs/${runId}/events`
+};

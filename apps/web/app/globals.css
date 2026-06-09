@@ -1,0 +1,48 @@
+:root {
+  --background: 40 35% 96%;
+  --foreground: 226 42% 14%;
+  --muted: 38 25% 90%;
+  --muted-foreground: 226 12% 42%;
+  --border: 36 22% 82%;
+  --card: 0 0% 100%;
+  --card-foreground: 226 42% 14%;
+  --primary: 18 78% 45%;
+  --primary-foreground: 0 0% 100%;
+  --destructive: 0 72% 48%;
+  --destructive-foreground: 0 0% 100%;
+  --radius: 0.8rem;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  color: hsl(var(--foreground));
+  background:
+    radial-gradient(circle at top left, rgba(208, 103, 43, 0.16), transparent 30rem),
+    linear-gradient(135deg, #f8f4ea 0%, #eef1f7 100%);
+  font-family: var(--font-geist-sans), "Noto Sans SC", sans-serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
