@@ -22,7 +22,7 @@
 | 阶段 | 文档 | 目标 | 状态 |
 | --- | --- | --- | --- |
 | Phase 0 | [00-迁移基线与基础设施计划](./00-迁移基线与基础设施计划.md) | 建立仓库结构、隔离环境、Docker Compose、基础 CI 和开发规范 | 已完成 |
-| Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 待开始 |
+| Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 已完成 |
 | Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 待开始 |
 | Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 待开始 |
 | Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 待开始 |
@@ -49,9 +49,9 @@
 - 修改公共 schema / API contract 前必须先同步设计。
 - 每个阶段关闭前必须完成对应验收清单。
 
-## 当前一阶段实际进度
+## 当前进度
 
-已经完成并提交：
+已经完成并验证：
 
 - `apps/web` Next.js 前端骨架。
 - `pnpm` workspace 与锁文件。
@@ -60,5 +60,8 @@
 - FastAPI / Celery / Docker Compose 后端基础设施骨架。
 - PostgreSQL / Redis / MinIO 本地编排。
 - `.venv` 隔离脚本、API 测试脚本和前端构建脚本。
+- Phase 1 SQLAlchemy 2 领域模型、Alembic 初始迁移与数据库 session dependency。
+- 用户 / 项目基础 CRUD、`X-TM-User-Id` 开发期账号隔离、核心设计实体 CRUD。
+- Prompt 内置模板幂等同步与旧 `Storage/` dry-run 只读扫描。
 
-下一步应进入 Phase 1：建立 Alembic 与数据库模型，并实现旧 `Storage/` dry-run 导入基础。
+下一步应进入 Phase 2：打通 Celery、Redis Streams、SSE 与任务中心。

@@ -4,7 +4,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from tm_shared.config import get_settings
 
+from tm_api.routes.design import router as design_router
 from tm_api.routes.health import router as health_router
+from tm_api.routes.imports import router as imports_router
+from tm_api.routes.projects import router as projects_router
+from tm_api.routes.prompts import router as prompts_router
+from tm_api.routes.providers import router as providers_router
+from tm_api.routes.users import router as users_router
 
 
 def create_app() -> FastAPI:
@@ -20,6 +26,12 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(health_router, prefix="/api")
+    app.include_router(users_router, prefix="/api")
+    app.include_router(projects_router, prefix="/api")
+    app.include_router(design_router, prefix="/api")
+    app.include_router(prompts_router, prefix="/api")
+    app.include_router(providers_router, prefix="/api")
+    app.include_router(imports_router, prefix="/api")
     return app
 
 

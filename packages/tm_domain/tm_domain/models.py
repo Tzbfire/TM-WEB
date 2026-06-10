@@ -1,0 +1,307 @@
+"""领域数据库模型。"""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import JSON, Uuid
+
+from tm_domain.database import Base
+
+JsonPayload = JSON().with_variant(JSONB(), "postgresql")
+
+
+class TimestampMixin:
+    """创建和更新时间字段。"""
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class UuidMixin:
+    """UUID 主键字段。"""
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+class User(UuidMixin, TimestampMixin, Base):
+    """用户。"""
+
+    __tablename__ = "users"
+
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(120))
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+
+    profile: Mapped["UserProfile | None"] = relationship(back_populates="user", uselist=False)
+    projects: Mapped[list["Project"]] = relationship(back_populates="owner")
+
+
+class UserProfile(UuidMixin, TimestampMixin, Base):
+    """用户资料。"""
+
+    __tablename__ = "user_profiles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+    user: Mapped[User] = relationship(back_populates="profile")
+
+
+class SessionToken(UuidMixin, TimestampMixin, Base):
+    """登录会话。"""
+
+    __tablename__ = "sessions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(255), unique=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RefreshToken(UuidMixin, TimestampMixin, Base):
+    """刷新令牌。"""
+
+    __tablename__ = "refresh_tokens"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(255), unique=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Project(UuidMixin, TimestampMixin, Base):
+    """项目。"""
+
+    __tablename__ = "projects"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+    owner: Mapped[User] = relationship(back_populates="projects")
+    members: Mapped[list["ProjectMember"]] = relationship(back_populates="project")
+
+
+class ProjectMember(UuidMixin, TimestampMixin, Base):
+    """项目成员。"""
+
+    __tablename__ = "project_members"
+    __table_args__ = (
+        UniqueConstraint("project_id", "user_id", name="uq_project_members_project_user"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(32), default="owner")
+
+    project: Mapped[Project] = relationship(back_populates="members")
+
+
+class UserSetting(UuidMixin, TimestampMixin, Base):
+    """用户设置。"""
+
+    __tablename__ = "user_settings"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ProjectSetting(UuidMixin, TimestampMixin, Base):
+    """项目设置。"""
+
+    __tablename__ = "project_settings"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), unique=True
+    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ProjectEntityMixin(UuidMixin, TimestampMixin):
+    """项目作用域实体字段。"""
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class WorldRule(ProjectEntityMixin, Base):
+    """世界规则。"""
+
+    __tablename__ = "world_rules"
+
+
+class Character(ProjectEntityMixin, Base):
+    """角色。"""
+
+    __tablename__ = "characters"
+
+
+class Faction(ProjectEntityMixin, Base):
+    """势力。"""
+
+    __tablename__ = "factions"
+
+
+class Location(ProjectEntityMixin, Base):
+    """地点。"""
+
+    __tablename__ = "locations"
+
+
+class PlotRule(ProjectEntityMixin, Base):
+    """剧情规则。"""
+
+    __tablename__ = "plot_rules"
+
+
+class CreativeMaterial(ProjectEntityMixin, Base):
+    """创作素材。"""
+
+    __tablename__ = "creative_materials"
+
+
+class ModuleCategory(ProjectEntityMixin, Base):
+    """模块分类。"""
+
+    __tablename__ = "module_categories"
+
+
+class GeneratedArtifact(ProjectEntityMixin, Base):
+    """生成类实体轻量模型。"""
+
+    __tablename__ = "generated_artifacts"
+
+    artifact_type: Mapped[str] = mapped_column(String(64), index=True)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class AiProvider(UuidMixin, TimestampMixin, Base):
+    """AI Provider 元数据。"""
+
+    __tablename__ = "ai_providers"
+
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class AiModel(UuidMixin, TimestampMixin, Base):
+    """AI 模型元数据。"""
+
+    __tablename__ = "ai_models"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model_name", name="uq_ai_models_provider_model"),
+    )
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="CASCADE")
+    )
+    model_name: Mapped[str] = mapped_column(String(180))
+    display_name: Mapped[str] = mapped_column(String(180))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class AiApiKey(UuidMixin, TimestampMixin, Base):
+    """AI API key 元数据，不保存明文密钥。"""
+
+    __tablename__ = "ai_api_keys"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    key_fingerprint: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32), default="active")
+
+
+class PromptCategory(UuidMixin, TimestampMixin, Base):
+    """Prompt 分类。"""
+
+    __tablename__ = "prompt_categories"
+
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PromptTemplate(UuidMixin, TimestampMixin, Base):
+    """Prompt 模板。"""
+
+    __tablename__ = "prompt_templates"
+
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("prompt_categories.id", ondelete="CASCADE")
+    )
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_builtin: Mapped[bool] = mapped_column(default=False)
+
+
+class PromptVersion(UuidMixin, TimestampMixin, Base):
+    """Prompt 模板版本。"""
+
+    __tablename__ = "prompt_versions"
+    __table_args__ = (
+        UniqueConstraint("template_id", "version", name="uq_prompt_versions_template_version"),
+    )
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("prompt_templates.id", ondelete="CASCADE")
+    )
+    version: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class Skill(UuidMixin, TimestampMixin, Base):
+    """内置 Skill 元数据。"""
+
+    __tablename__ = "skills"
+
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ImportDryRunReport(UuidMixin, TimestampMixin, Base):
+    """旧 Storage dry-run 报告。"""
+
+    __tablename__ = "import_dry_run_reports"
+
+    source_path: Mapped[str] = mapped_column(String(1000))
+    project_count: Mapped[int] = mapped_column(default=0)
+    file_count: Mapped[int] = mapped_column(default=0)
+    recognized_entity_count: Mapped[int] = mapped_column(default=0)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
