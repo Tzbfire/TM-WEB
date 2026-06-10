@@ -29,3 +29,15 @@ def task_cancel_key(settings: Settings, job_id: object) -> str:
     """返回任务取消标记 key。"""
 
     return redis_key(settings, "tasks", job_id, "cancel")
+
+
+def agent_event_stream_key(settings: Settings, run_id: object) -> str:
+    """返回 Agent 事件 Redis Stream key。"""
+
+    return redis_key(settings, "agent", run_id, "events")
+
+
+def agent_cancel_key(settings: Settings, run_id: object) -> str:
+    """返回 Agent 取消标记 key。"""
+
+    return redis_key(settings, "agent", run_id, "cancel")

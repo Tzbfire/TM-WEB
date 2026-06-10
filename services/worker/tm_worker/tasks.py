@@ -8,9 +8,15 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 from tm_domain.database import create_session_factory
-from tm_domain.schemas import TaskEventCreate
+from tm_domain.schemas import AgentEventCreate, TaskEventCreate
 from tm_shared.config import Settings, get_settings
-from tm_shared.redis import create_redis_client, task_cancel_key, task_event_stream_key
+from tm_shared.redis import (
+    agent_cancel_key,
+    agent_event_stream_key,
+    create_redis_client,
+    task_cancel_key,
+    task_event_stream_key,
+)
 
 from tm_domain import models, services
 from tm_worker.celery_app import celery_app
@@ -55,6 +61,38 @@ def _publish_event(settings: Settings, event: models.GenerationEvent) -> None:
         client.close()
 
 
+def _agent_event_payload(event: models.AgentEvent) -> dict[str, Any]:
+    """转换 Agent 事件为 SSE payload。"""
+
+    return {
+        "id": str(event.id),
+        "run_id": str(event.run_id),
+        "type": event.event_type,
+        "event_type": event.event_type,
+        "phase": event.phase,
+        "percent": event.percent,
+        "message": event.message,
+        "payload": event.payload_json,
+        "payload_json": event.payload_json,
+        "created_at": event.created_at.isoformat(),
+    }
+
+
+def _publish_agent_event(settings: Settings, event: models.AgentEvent) -> None:
+    """发布 Agent 事件到 Redis Stream。"""
+
+    client = create_redis_client(settings)
+    try:
+        client.xadd(
+            agent_event_stream_key(settings, event.run_id),
+            {"payload": json.dumps(_agent_event_payload(event), ensure_ascii=False)},
+            maxlen=500,
+            approximate=True,
+        )
+    finally:
+        client.close()
+
+
 def _cancel_requested(settings: Settings, session: Session, job_id: UUID) -> bool:
     """检查任务取消标记。"""
 
@@ -65,6 +103,18 @@ def _cancel_requested(settings: Settings, session: Session, job_id: UUID) -> boo
         client.close()
     job = session.get(models.GenerationJob, job_id)
     return bool(redis_cancelled or job and job.payload_json.get("cancel_requested"))
+
+
+def _agent_cancel_requested(settings: Settings, session: Session, run_id: UUID) -> bool:
+    """检查 Agent run 取消标记。"""
+
+    client = create_redis_client(settings)
+    try:
+        redis_cancelled = client.get(agent_cancel_key(settings, run_id)) == "1"
+    finally:
+        client.close()
+    run = session.get(models.AgentRun, run_id)
+    return bool(redis_cancelled or run and run.payload_json.get("cancel_requested"))
 
 
 def _record_event(
@@ -104,6 +154,45 @@ def _record_event(
     )
     session.commit()
     _publish_event(settings, event)
+
+
+def _record_agent_event(
+    settings: Settings,
+    session: Session,
+    run_id: UUID,
+    status: str,
+    phase: str,
+    percent: int,
+    event_type: str,
+    message: str,
+    payload_json: dict[str, Any] | None = None,
+    error_message: str | None = None,
+    result_json: dict[str, Any] | None = None,
+) -> None:
+    """记录 Agent 状态并广播事件。"""
+
+    services.update_agent_run_progress(
+        session,
+        run_id,
+        status=status,
+        phase=phase,
+        percent=percent,
+        error_message=error_message,
+        result_json=result_json,
+    )
+    event = services.append_agent_event(
+        session,
+        run_id,
+        AgentEventCreate(
+            event_type=event_type,
+            phase=phase,
+            percent=percent,
+            message=message,
+            payload_json=payload_json or {},
+        ),
+    )
+    session.commit()
+    _publish_agent_event(settings, event)
 
 
 def _build_generated_payload(job: models.GenerationJob) -> tuple[str, str, dict[str, Any]]:
@@ -439,6 +528,67 @@ def run_generation_job(job_id: str) -> dict[str, Any]:
             error_message=str(exc),
         )
         return {"status": "failed", "job_id": job_id, "error": str(exc)}
+    finally:
+        session.close()
+
+
+@celery_app.task(name="tm_worker.tasks.run_agent_runtime_job")
+def run_agent_runtime_job(run_id: str) -> dict[str, Any]:
+    """执行 Phase 7 Agent runtime 首版任务。"""
+
+    settings = get_settings()
+    parsed_run_id = UUID(run_id)
+    session_factory = create_session_factory(settings)
+    session = session_factory()
+    current_percent = 0
+    try:
+        run = session.get(models.AgentRun, parsed_run_id)
+        if run is None:
+            raise services.NotFoundError("Agent run 不存在")
+        if run.status in services.AGENT_TERMINAL_STATUSES:
+            return {"status": run.status, "run_id": run_id}
+        if _agent_cancel_requested(settings, session, parsed_run_id):
+            _record_agent_event(
+                settings,
+                session,
+                parsed_run_id,
+                status="cancelled",
+                phase="cancelled",
+                percent=run.percent,
+                event_type="warning",
+                message="Agent run 已取消",
+            )
+            return {"status": "cancelled", "run_id": run_id}
+        _record_agent_event(
+            settings,
+            session,
+            parsed_run_id,
+            status="running",
+            phase="preparing",
+            percent=10,
+            event_type="thinking",
+            message="准备 Agent runtime",
+        )
+        current_percent = 10
+        run = services.run_agent_read_cycle(session, parsed_run_id)
+        session.commit()
+        for event in services.list_agent_events_for_user(session, run.user_id, parsed_run_id):
+            _publish_agent_event(settings, event)
+        return {"status": run.status, "run_id": run_id}
+    except Exception as exc:
+        session.rollback()
+        _record_agent_event(
+            settings,
+            session,
+            parsed_run_id,
+            status="failed",
+            phase="failed",
+            percent=current_percent,
+            event_type="error",
+            message=str(exc),
+            error_message=str(exc),
+        )
+        return {"status": "failed", "run_id": run_id, "error": str(exc)}
     finally:
         session.close()
 

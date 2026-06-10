@@ -526,6 +526,136 @@ class ChapterChunkRead(BaseModel):
     updated_at: datetime
 
 
+class AgentRunCreate(BaseModel):
+    """创建 Agent run 请求。"""
+
+    project_id: UUID
+    title: str = Field(default="Agent Run", min_length=1, max_length=180)
+    mode: str = Field(default="writer", min_length=1, max_length=64)
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentMessageCreate(BaseModel):
+    """创建 Agent 消息请求。"""
+
+    role: str = Field(default="user", min_length=1, max_length=32)
+    content: str = Field(min_length=1)
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentMessageRead(BaseModel):
+    """Agent 消息响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    role: str
+    content: str
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolResultRead(BaseModel):
+    """Tool result 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    tool_call_id: UUID
+    status: str
+    result_json: dict[str, Any]
+    error_message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolCallRead(BaseModel):
+    """Tool call 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    user_id: UUID
+    project_id: UUID
+    tool_name: str
+    tool_type: str
+    status: str
+    arguments_json: dict[str, Any]
+    preview_json: dict[str, Any]
+    decision_json: dict[str, Any] | None
+    error_message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    results: list[ToolResultRead] = Field(default_factory=list)
+
+
+class AgentEventCreate(BaseModel):
+    """创建 Agent 事件请求。"""
+
+    event_type: str = Field(min_length=1, max_length=32)
+    phase: str = Field(min_length=1, max_length=32)
+    percent: int | None = Field(default=None, ge=0, le=100)
+    message: str | None = None
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentEventRead(BaseModel):
+    """Agent 事件响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    event_type: str
+    type: str
+    phase: str
+    percent: int | None
+    message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class AgentRunSummary(BaseModel):
+    """Agent run 摘要。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    project_id: UUID
+    title: str
+    mode: str
+    status: str
+    phase: str
+    percent: int
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentRunRead(AgentRunSummary):
+    """Agent run 详情。"""
+
+    input_json: dict[str, Any]
+    result_json: dict[str, Any] | None
+    payload_json: dict[str, Any]
+    messages: list[AgentMessageRead] = Field(default_factory=list)
+    events: list[AgentEventRead] = Field(default_factory=list)
+    tool_calls: list[ToolCallRead] = Field(default_factory=list)
+
+
+class ToolDecisionRequest(BaseModel):
+    """Tool call confirm/reject 请求。"""
+
+    comment: str | None = None
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
 class TaskCreate(BaseModel):
     """创建后台任务请求。"""
 

@@ -28,7 +28,7 @@
 | Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 已完成 |
 | Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 已完成 |
 | Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 已完成 |
-| Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 待开始 |
+| Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 已完成 |
 | Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 待开始 |
 
 ## 推荐执行顺序
@@ -84,4 +84,9 @@
 - Phase 6 AutoRewrite 已支持手动触发 `rewrite_chapter` 任务，记录源版本、rewrite type、diff metadata、usage，并追加章节版本。
 - Phase 6 章节版本恢复已支持按历史版本更新当前 `storage_key` / `content_hash` / `payload_json` 指针，并保持账号隔离。
 - Phase 6 前端 `/projects/[projectId]/chapters` 和 `/chapters/[chapterId]` 已接入生成正文、AutoRewrite、版本恢复和任务中心 SSE chunk 入口。
+- Phase 7 Agent runtime 已补齐 `agent_runs`、`agent_messages`、`agent_events`、`tool_calls`、`tool_results` 持久化模型和 Alembic 迁移。
+- Phase 7 Tool registry 首版支持 `project.summary`、`design.list`、`chapter.list`、`validation.list` 只读工具，以及 `design.create`、`design.update` preview/confirm 写工具。
+- Phase 7 XML fallback 与 CHANGES payload 已转换为受控 tool call preview，非法 payload 只记录 warning，不直接写库。
+- Phase 7 FastAPI 已接入 `/api/agent/runs`、SSE events、messages、cancel、confirm/reject，并由 worker 执行首轮只读分析。
+- Phase 7 前端 `/agent` 已接入真实 Agent run API、SSE 事件、消息发送和 Tool call 确认 / 拒绝操作。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。

@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from tm_shared.config import get_settings
 
+from tm_api.routes.agent import router as agent_router
 from tm_api.routes.chapters import router as chapters_router
 from tm_api.routes.context import router as context_router
 from tm_api.routes.design import router as design_router
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.include_router(providers_router, prefix="/api")
     app.include_router(imports_router, prefix="/api")
     app.include_router(tasks_router, prefix="/api")
+    app.include_router(agent_router, prefix="/api")
     return app
 
 

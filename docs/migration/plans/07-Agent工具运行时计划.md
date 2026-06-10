@@ -126,9 +126,9 @@ POST /api/agent/runs/{run_id}/tool-calls/{tool_call_id}/reject
 
 ## 验收清单
 
-- [ ] 可创建 Agent run 并接收实时事件。
-- [ ] 只读 tool 能查询项目内数据。
-- [ ] 写 tool 未确认前不会修改数据库或对象存储。
-- [ ] Confirm 后写 tool 才 apply。
-- [ ] Tool call 和 result 可审计。
-- [ ] 用户不能通过 Agent 操作其他用户项目。
+- [x] 可创建 Agent run 并接收实时事件。
+- [x] 只读 tool 能查询项目内数据。
+- [x] 写 tool 未确认前不会修改数据库或对象存储。
+- [x] Confirm 后写 tool 才 apply。
+- [x] Tool call 和 result 可审计。
+- [x] 用户不能通过 Agent 操作其他用户项目。

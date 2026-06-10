@@ -42,5 +42,11 @@ export const endpoints = {
   indexItems: (projectId: string) => `/api/projects/${projectId}/index/items`,
   agentRuns: "/api/agent/runs",
   agentRun: (runId: string) => `/api/agent/runs/${runId}`,
-  agentRunEvents: (runId: string) => `/api/agent/runs/${runId}/events`
+  agentRunEvents: (runId: string) => `/api/agent/runs/${runId}/events`,
+  agentRunCancel: (runId: string) => `/api/agent/runs/${runId}/cancel`,
+  agentRunMessages: (runId: string) => `/api/agent/runs/${runId}/messages`,
+  agentToolCallConfirm: (runId: string, toolCallId: string) =>
+    `/api/agent/runs/${runId}/tool-calls/${toolCallId}/confirm`,
+  agentToolCallReject: (runId: string, toolCallId: string) =>
+    `/api/agent/runs/${runId}/tool-calls/${toolCallId}/reject`
 };

@@ -643,6 +643,94 @@ class Skill(UuidMixin, TimestampMixin, Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
+class AgentRun(UuidMixin, TimestampMixin, Base):
+    """Agent 服务端运行记录。"""
+
+    __tablename__ = "agent_runs"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(180))
+    mode: Mapped[str] = mapped_column(String(64), default="writer", index=True)
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    phase: Mapped[str] = mapped_column(String(32), default="preparing")
+    percent: Mapped[int] = mapped_column(Integer, default=0)
+    input_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JsonPayload, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class AgentMessage(UuidMixin, TimestampMixin, Base):
+    """Agent 对话消息。"""
+
+    __tablename__ = "agent_messages"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(32), index=True)
+    content: Mapped[str] = mapped_column(Text)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class AgentEvent(UuidMixin, TimestampMixin, Base):
+    """Agent 事件审计记录。"""
+
+    __tablename__ = "agent_events"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), index=True)
+    phase: Mapped[str] = mapped_column(String(32))
+    percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ToolCall(UuidMixin, TimestampMixin, Base):
+    """Agent 工具调用审计记录。"""
+
+    __tablename__ = "tool_calls"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("agent_runs.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    tool_name: Mapped[str] = mapped_column(String(120), index=True)
+    tool_type: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="previewed", index=True)
+    arguments_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    preview_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    decision_json: Mapped[dict[str, Any] | None] = mapped_column(JsonPayload, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ToolResult(UuidMixin, TimestampMixin, Base):
+    """Agent 工具执行结果。"""
+
+    __tablename__ = "tool_results"
+
+    tool_call_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tool_calls.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="succeeded", index=True)
+    result_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
 class GenerationBatch(UuidMixin, TimestampMixin, Base):
     """生成任务批次。"""
 

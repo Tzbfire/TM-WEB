@@ -340,13 +340,97 @@ export interface JobEvent {
   created_at: string;
 }
 
+export type AgentStatus =
+  | "queued"
+  | "running"
+  | "waiting_confirm"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+export type AgentPhase =
+  | "preparing"
+  | "reading"
+  | "thinking"
+  | "planning"
+  | "waiting_confirm"
+  | "applying"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export type ToolCallStatus = "previewed" | "waiting_confirm" | "confirmed" | "rejected" | "applied" | "failed";
+
 export type AgentEventType = "message" | "thinking" | "tool_call" | "tool_result" | "warning" | "error" | "done";
+
+export interface AgentRunCreate {
+  project_id: string;
+  title?: string;
+  mode?: string;
+  input_json?: Record<string, unknown>;
+}
+
+export interface AgentMessageCreate {
+  role?: string;
+  content: string;
+  payload_json?: Record<string, unknown>;
+}
+
+export interface AgentMessageRead {
+  id: string;
+  run_id: string;
+  role: string;
+  content: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolDecisionRequest {
+  comment?: string | null;
+  payload_json?: Record<string, unknown>;
+}
+
+export interface ToolResultRead {
+  id: string;
+  tool_call_id: string;
+  status: string;
+  result_json: Record<string, unknown>;
+  error_message?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolCallRead {
+  id: string;
+  run_id: string;
+  user_id: string;
+  project_id: string;
+  tool_name: string;
+  tool_type: string;
+  status: ToolCallStatus;
+  arguments_json: Record<string, unknown>;
+  preview_json: Record<string, unknown>;
+  decision_json?: Record<string, unknown> | null;
+  error_message?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  results: ToolResultRead[];
+}
 
 export interface AgentRunSummary {
   id: string;
+  user_id: string;
+  project_id: string;
   title: string;
   mode: string;
-  status: JobStatus;
+  status: AgentStatus;
+  phase: AgentPhase;
+  percent: number;
+  error_message?: string | null;
+  created_at: string;
   updated_at: string;
 }
 
@@ -354,6 +438,20 @@ export interface AgentEvent {
   id: string;
   run_id: string;
   type: AgentEventType;
-  payload: unknown;
+  event_type: AgentEventType;
+  phase: AgentPhase;
+  percent?: number | null;
+  message?: string | null;
+  payload?: unknown;
+  payload_json: Record<string, unknown>;
   created_at: string;
+}
+
+export interface AgentRunRead extends AgentRunSummary {
+  input_json: Record<string, unknown>;
+  result_json?: Record<string, unknown> | null;
+  payload_json: Record<string, unknown>;
+  messages: AgentMessageRead[];
+  events: AgentEvent[];
+  tool_calls: ToolCallRead[];
 }

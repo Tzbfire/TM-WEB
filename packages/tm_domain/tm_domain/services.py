@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections.abc import Sequence
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -14,6 +15,9 @@ from tm_ai.security import build_secret_ref, fingerprint_key, mask_key
 
 from tm_domain import models
 from tm_domain.schemas import (
+    AgentEventCreate,
+    AgentMessageCreate,
+    AgentRunCreate,
     AiApiKeyCreate,
     AiModelCreate,
     AiProviderCreate,
@@ -31,6 +35,7 @@ from tm_domain.schemas import (
     PromptVersionCreate,
     TaskCreate,
     TaskEventCreate,
+    ToolDecisionRequest,
     UserCreate,
 )
 
@@ -100,6 +105,39 @@ TASK_EVENT_TYPES = {
     "error",
     "done",
 }
+
+AGENT_STATUSES = {"queued", "running", "waiting_confirm", "succeeded", "failed", "cancelled"}
+AGENT_TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
+AGENT_PHASES = {
+    "preparing",
+    "reading",
+    "thinking",
+    "planning",
+    "waiting_confirm",
+    "applying",
+    "done",
+    "failed",
+    "cancelled",
+}
+AGENT_EVENT_TYPES = {
+    "message",
+    "thinking",
+    "tool_call",
+    "tool_result",
+    "warning",
+    "error",
+    "done",
+}
+TOOL_CALL_STATUSES = {
+    "previewed",
+    "waiting_confirm",
+    "confirmed",
+    "rejected",
+    "applied",
+    "failed",
+}
+READ_TOOL_NAMES = {"project.summary", "design.list", "chapter.list", "validation.list"}
+WRITE_TOOL_NAMES = {"design.create", "design.update"}
 
 
 class DomainError(ValueError):
@@ -1632,6 +1670,775 @@ def create_generated_result_for_job(
     session.add(artifact)
     session.flush()
     return artifact
+
+
+def _tool_result_payload(result: models.ToolResult) -> dict[str, Any]:
+    """转换 Tool result 为 payload。"""
+
+    return {
+        "id": str(result.id),
+        "tool_call_id": str(result.tool_call_id),
+        "status": result.status,
+        "result_json": result.result_json,
+        "error_message": result.error_message,
+        "payload_json": result.payload_json,
+        "created_at": result.created_at.isoformat() if result.created_at else None,
+    }
+
+
+def get_agent_run_for_user(session: Session, user_id: UUID, run_id: UUID) -> models.AgentRun:
+    """按用户作用域读取 Agent run。"""
+
+    run = session.scalar(
+        select(models.AgentRun)
+        .join(models.ProjectMember, models.ProjectMember.project_id == models.AgentRun.project_id)
+        .where(models.ProjectMember.user_id == user_id, models.AgentRun.id == run_id)
+    )
+    if run is None:
+        raise NotFoundError("Agent run 不存在或无权访问")
+    return run
+
+
+def create_agent_run(session: Session, user_id: UUID, data: AgentRunCreate) -> models.AgentRun:
+    """创建 Agent run。"""
+
+    ensure_project_member(session, user_id, data.project_id)
+    run = models.AgentRun(
+        user_id=user_id,
+        project_id=data.project_id,
+        title=data.title,
+        mode=data.mode,
+        status="queued",
+        phase="preparing",
+        percent=0,
+        input_json=data.input_json,
+        payload_json={},
+    )
+    session.add(run)
+    session.flush()
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="thinking",
+            phase="preparing",
+            percent=0,
+            message="Agent run 已创建",
+            payload_json={"mode": run.mode},
+        ),
+    )
+    return run
+
+
+def list_agent_runs(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID | None = None,
+) -> Sequence[models.AgentRun]:
+    """列出当前用户可访问 Agent run。"""
+
+    get_user(session, user_id)
+    statement = (
+        select(models.AgentRun)
+        .join(models.ProjectMember, models.ProjectMember.project_id == models.AgentRun.project_id)
+        .where(models.ProjectMember.user_id == user_id)
+        .order_by(models.AgentRun.created_at.desc())
+    )
+    if project_id is not None:
+        ensure_project_member(session, user_id, project_id)
+        statement = statement.where(models.AgentRun.project_id == project_id)
+    return session.scalars(statement).all()
+
+
+def update_agent_run_progress(
+    session: Session,
+    run_id: UUID,
+    status: str,
+    phase: str,
+    percent: int,
+    error_message: str | None = None,
+    result_json: dict[str, Any] | None = None,
+) -> models.AgentRun:
+    """更新 Agent run 状态与进度。"""
+
+    if status not in AGENT_STATUSES:
+        raise ConflictError("Agent run 状态无效")
+    if phase not in AGENT_PHASES:
+        raise ConflictError("Agent run 阶段无效")
+    run = session.get(models.AgentRun, run_id)
+    if run is None:
+        raise NotFoundError("Agent run 不存在")
+    run.status = status
+    run.phase = phase
+    run.percent = max(0, min(100, percent))
+    if error_message is not None:
+        run.error_message = error_message
+    if result_json is not None:
+        run.result_json = result_json
+    session.flush()
+    return run
+
+
+def cancel_agent_run(session: Session, user_id: UUID, run_id: UUID) -> models.AgentRun:
+    """标记 Agent run 请求取消。"""
+
+    run = get_agent_run_for_user(session, user_id, run_id)
+    if run.status in AGENT_TERMINAL_STATUSES:
+        return run
+    run.payload_json = {**run.payload_json, "cancel_requested": True}
+    run.status = "cancelled" if run.status == "queued" else run.status
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="warning",
+            phase="cancelled" if run.status == "cancelled" else run.phase,
+            percent=run.percent,
+            message="Agent run 已设置取消标记",
+            payload_json={},
+        ),
+    )
+    session.flush()
+    return run
+
+
+def append_agent_message(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+    data: AgentMessageCreate,
+) -> models.AgentMessage:
+    """追加 Agent 消息。"""
+
+    run = get_agent_run_for_user(session, user_id, run_id)
+    message = models.AgentMessage(
+        run_id=run.id,
+        role=data.role,
+        content=data.content,
+        payload_json=data.payload_json,
+    )
+    session.add(message)
+    session.flush()
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="message",
+            phase=run.phase,
+            percent=run.percent,
+            message=data.content[:240],
+            payload_json={"role": data.role, "content": data.content},
+        ),
+    )
+    preview = parse_agent_tool_preview(session, run, data.content)
+    if preview is not None:
+        run.status = "waiting_confirm"
+        run.phase = "waiting_confirm"
+        run.percent = max(run.percent, 60)
+    session.flush()
+    return message
+
+
+def append_agent_event(
+    session: Session,
+    run_id: UUID,
+    data: AgentEventCreate,
+) -> models.AgentEvent:
+    """追加 Agent 事件。"""
+
+    if data.event_type not in AGENT_EVENT_TYPES:
+        raise ConflictError("Agent 事件类型无效")
+    if data.phase not in AGENT_PHASES:
+        raise ConflictError("Agent 阶段无效")
+    event = models.AgentEvent(
+        run_id=run_id,
+        event_type=data.event_type,
+        phase=data.phase,
+        percent=data.percent,
+        message=data.message,
+        payload_json=data.payload_json,
+    )
+    session.add(event)
+    session.flush()
+    return event
+
+
+def list_agent_events_for_user(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+) -> Sequence[models.AgentEvent]:
+    """列出当前用户可访问 Agent 事件。"""
+
+    get_agent_run_for_user(session, user_id, run_id)
+    return session.scalars(
+        select(models.AgentEvent)
+        .where(models.AgentEvent.run_id == run_id)
+        .order_by(models.AgentEvent.created_at.asc())
+    ).all()
+
+
+def list_agent_messages_for_user(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+) -> Sequence[models.AgentMessage]:
+    """列出当前用户可访问 Agent 消息。"""
+
+    get_agent_run_for_user(session, user_id, run_id)
+    return session.scalars(
+        select(models.AgentMessage)
+        .where(models.AgentMessage.run_id == run_id)
+        .order_by(models.AgentMessage.created_at.asc())
+    ).all()
+
+
+def list_tool_calls_for_run(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+) -> Sequence[models.ToolCall]:
+    """列出 Agent run 的 tool call。"""
+
+    run = get_agent_run_for_user(session, user_id, run_id)
+    return session.scalars(
+        select(models.ToolCall)
+        .where(models.ToolCall.run_id == run.id)
+        .order_by(models.ToolCall.created_at.asc())
+    ).all()
+
+
+def list_tool_results(session: Session, tool_call_id: UUID) -> Sequence[models.ToolResult]:
+    """列出 Tool call 结果。"""
+
+    return session.scalars(
+        select(models.ToolResult)
+        .where(models.ToolResult.tool_call_id == tool_call_id)
+        .order_by(models.ToolResult.created_at.asc())
+    ).all()
+
+
+def _read_tool_result(
+    session: Session,
+    project_id: UUID,
+    tool_name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    """执行只读工具。"""
+
+    if tool_name == "project.summary":
+        project = session.get(models.Project, project_id)
+        if project is None:
+            raise NotFoundError("项目不存在")
+        source = _context_source_payload(session, project_id)
+        validation_count = len(
+            session.scalars(
+                select(models.ValidationResult).where(
+                    models.ValidationResult.project_id == project_id
+                )
+            ).all()
+        )
+        return {
+            "project": {"id": str(project.id), "name": project.name},
+            "design_entity_count": sum(len(items) for items in source["design_entities"].values()),
+            "chapter_plan_count": len(source["chapter_plans"]),
+            "chapter_count": len(source["chapters"]),
+            "validation_count": validation_count,
+        }
+    if tool_name == "design.list":
+        entity_type = str(arguments.get("entity_type", "world-rules"))
+        model = get_design_entity_model(entity_type)
+        entities = session.scalars(
+            select(model).where(model.project_id == project_id).order_by(model.created_at.desc())
+        ).all()
+        return {
+            "entity_type": entity_type,
+            "items": [
+                {
+                    "id": str(entity.id),
+                    "name": entity.name,
+                    "description": entity.description,
+                    "payload_json": entity.payload_json,
+                }
+                for entity in entities
+            ],
+        }
+    if tool_name == "chapter.list":
+        chapters = session.scalars(
+            select(models.GeneratedChapter)
+            .where(models.GeneratedChapter.project_id == project_id)
+            .order_by(models.GeneratedChapter.chapter_index.asc())
+        ).all()
+        items = []
+        for chapter in chapters:
+            version_count = len(
+                session.scalars(
+                    select(models.ChapterVersion).where(
+                        models.ChapterVersion.chapter_id == chapter.id
+                    )
+                ).all()
+            )
+            items.append(
+                {
+                    "id": str(chapter.id),
+                    "title": chapter.title,
+                    "chapter_index": chapter.chapter_index,
+                    "storage_key": chapter.storage_key,
+                    "content_hash": chapter.content_hash,
+                    "version_count": version_count,
+                    "payload_json": chapter.payload_json,
+                }
+            )
+        return {"items": items}
+    if tool_name == "validation.list":
+        results = session.scalars(
+            select(models.ValidationResult)
+            .where(models.ValidationResult.project_id == project_id)
+            .order_by(models.ValidationResult.created_at.desc())
+        ).all()
+        return {
+            "items": [
+                {
+                    "id": str(result.id),
+                    "target_type": result.target_type,
+                    "target_id": str(result.target_id) if result.target_id else None,
+                    "check_type": result.check_type,
+                    "status": result.status,
+                    "severity": result.severity,
+                    "message": result.message,
+                }
+                for result in results
+            ]
+        }
+    raise NotFoundError("Agent 工具不存在")
+
+
+def _write_tool_preview(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """生成写工具预览。"""
+
+    if tool_name == "design.create":
+        entity_type = str(arguments.get("entity_type", ""))
+        if entity_type not in DESIGN_ENTITY_MODELS:
+            raise NotFoundError("设计实体类型不存在")
+        name = str(arguments.get("name", "")).strip()
+        if not name:
+            raise ConflictError("设计实体名称不能为空")
+        return {
+            "action": "create",
+            "entity_type": entity_type,
+            "summary": f"将创建 {entity_type}：{name}",
+            "changes": {
+                "name": name,
+                "description": arguments.get("description"),
+                "payload_json": arguments.get("payload_json") or {},
+            },
+        }
+    if tool_name == "design.update":
+        entity_type = str(arguments.get("entity_type", ""))
+        entity_id = arguments.get("entity_id")
+        if entity_type not in DESIGN_ENTITY_MODELS:
+            raise NotFoundError("设计实体类型不存在")
+        if entity_id is None:
+            raise ConflictError("设计实体 ID 不能为空")
+        changes = {
+            key: value
+            for key, value in {
+                "name": arguments.get("name"),
+                "description": arguments.get("description"),
+                "payload_json": arguments.get("payload_json"),
+            }.items()
+            if value is not None
+        }
+        if not changes:
+            raise ConflictError("设计实体更新内容不能为空")
+        return {
+            "action": "update",
+            "entity_type": entity_type,
+            "entity_id": str(entity_id),
+            "summary": f"将更新 {entity_type}：{entity_id}",
+            "changes": changes,
+        }
+    raise NotFoundError("Agent 工具不存在")
+
+
+def create_tool_call_preview(
+    session: Session,
+    run: models.AgentRun,
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+    payload_json: dict[str, Any] | None = None,
+) -> models.ToolCall:
+    """创建 tool call preview 或执行只读工具。"""
+
+    resolved_arguments = arguments or {}
+    if tool_name in READ_TOOL_NAMES:
+        result_json = _read_tool_result(session, run.project_id, tool_name, resolved_arguments)
+        tool_call = models.ToolCall(
+            run_id=run.id,
+            user_id=run.user_id,
+            project_id=run.project_id,
+            tool_name=tool_name,
+            tool_type="read",
+            status="applied",
+            arguments_json=resolved_arguments,
+            preview_json={"summary": "只读工具已执行"},
+            payload_json=payload_json or {},
+        )
+        session.add(tool_call)
+        session.flush()
+        append_tool_result(session, tool_call.id, "succeeded", result_json)
+        append_agent_event(
+            session,
+            run.id,
+            AgentEventCreate(
+                event_type="tool_result",
+                phase=run.phase,
+                percent=run.percent,
+                message=f"只读工具 {tool_name} 已完成",
+                payload_json={"tool_call_id": str(tool_call.id), "result": result_json},
+            ),
+        )
+        return tool_call
+    if tool_name in WRITE_TOOL_NAMES:
+        preview_json = _write_tool_preview(tool_name, resolved_arguments)
+        tool_call = models.ToolCall(
+            run_id=run.id,
+            user_id=run.user_id,
+            project_id=run.project_id,
+            tool_name=tool_name,
+            tool_type="write",
+            status="waiting_confirm",
+            arguments_json=resolved_arguments,
+            preview_json=preview_json,
+            payload_json=payload_json or {},
+        )
+        session.add(tool_call)
+        run.status = "waiting_confirm"
+        run.phase = "waiting_confirm"
+        run.percent = max(run.percent, 60)
+        session.flush()
+        append_agent_event(
+            session,
+            run.id,
+            AgentEventCreate(
+                event_type="tool_call",
+                phase="waiting_confirm",
+                percent=run.percent,
+                message=preview_json["summary"],
+                payload_json={
+                    "tool_call_id": str(tool_call.id),
+                    "tool_name": tool_name,
+                    "preview": preview_json,
+                    "status": tool_call.status,
+                },
+            ),
+        )
+        return tool_call
+    raise NotFoundError("Agent 工具不存在")
+
+
+def append_tool_result(
+    session: Session,
+    tool_call_id: UUID,
+    status: str,
+    result_json: dict[str, Any] | None = None,
+    error_message: str | None = None,
+    payload_json: dict[str, Any] | None = None,
+) -> models.ToolResult:
+    """追加 Tool result。"""
+
+    result = models.ToolResult(
+        tool_call_id=tool_call_id,
+        status=status,
+        result_json=result_json or {},
+        error_message=error_message,
+        payload_json=payload_json or {},
+    )
+    session.add(result)
+    session.flush()
+    return result
+
+
+def get_tool_call_for_user(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+    tool_call_id: UUID,
+) -> models.ToolCall:
+    """按用户作用域读取 Tool call。"""
+
+    run = get_agent_run_for_user(session, user_id, run_id)
+    tool_call = session.scalar(
+        select(models.ToolCall).where(
+            models.ToolCall.id == tool_call_id,
+            models.ToolCall.run_id == run.id,
+            models.ToolCall.user_id == user_id,
+            models.ToolCall.project_id == run.project_id,
+        )
+    )
+    if tool_call is None:
+        raise NotFoundError("Tool call 不存在或无权访问")
+    return tool_call
+
+
+def apply_agent_tool_call(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+    tool_call_id: UUID,
+    data: ToolDecisionRequest,
+) -> models.ToolCall:
+    """确认并应用写工具。"""
+
+    tool_call = get_tool_call_for_user(session, user_id, run_id, tool_call_id)
+    if tool_call.tool_type != "write":
+        raise ConflictError("只读工具不需要确认")
+    if tool_call.status != "waiting_confirm":
+        raise ConflictError("Tool call 状态不可确认")
+    run = session.get(models.AgentRun, run_id)
+    if run is None:
+        raise NotFoundError("Agent run 不存在")
+    ensure_project_member(session, user_id, tool_call.project_id)
+    arguments = tool_call.arguments_json or {}
+    if tool_call.tool_name == "design.create":
+        entity = create_design_entity(
+            session,
+            user_id,
+            tool_call.project_id,
+            str(arguments["entity_type"]),
+            DesignEntityCreate(
+                name=str(arguments["name"]),
+                description=arguments.get("description"),
+                payload_json=arguments.get("payload_json") or {},
+            ),
+        )
+        result_json = {"entity_id": str(entity.id), "entity_type": arguments["entity_type"]}
+    elif tool_call.tool_name == "design.update":
+        entity = update_design_entity(
+            session,
+            user_id,
+            tool_call.project_id,
+            str(arguments["entity_type"]),
+            UUID(str(arguments["entity_id"])),
+            DesignEntityUpdate(
+                name=arguments.get("name"),
+                description=arguments.get("description"),
+                payload_json=arguments.get("payload_json"),
+            ),
+        )
+        result_json = {"entity_id": str(entity.id), "entity_type": arguments["entity_type"]}
+    else:
+        raise NotFoundError("Agent 工具不存在")
+    tool_call.status = "applied"
+    tool_call.decision_json = {
+        "decision": "confirmed",
+        "comment": data.comment,
+        "payload_json": data.payload_json,
+    }
+    result = append_tool_result(session, tool_call.id, "succeeded", result_json)
+    run.status = "succeeded"
+    run.phase = "done"
+    run.percent = 100
+    run.result_json = {"tool_call_id": str(tool_call.id), "tool_result": result_json}
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="tool_result",
+            phase="done",
+            percent=100,
+            message="Tool call 已确认并应用",
+            payload_json={
+                "tool_call_id": str(tool_call.id),
+                "result": _tool_result_payload(result),
+            },
+        ),
+    )
+    session.flush()
+    return tool_call
+
+
+def reject_tool_call(
+    session: Session,
+    user_id: UUID,
+    run_id: UUID,
+    tool_call_id: UUID,
+    data: ToolDecisionRequest,
+) -> models.ToolCall:
+    """拒绝写工具。"""
+
+    tool_call = get_tool_call_for_user(session, user_id, run_id, tool_call_id)
+    if tool_call.status != "waiting_confirm":
+        raise ConflictError("Tool call 状态不可拒绝")
+    run = session.get(models.AgentRun, run_id)
+    if run is None:
+        raise NotFoundError("Agent run 不存在")
+    tool_call.status = "rejected"
+    tool_call.decision_json = {
+        "decision": "rejected",
+        "comment": data.comment,
+        "payload_json": data.payload_json,
+    }
+    run.status = "succeeded"
+    run.phase = "done"
+    run.percent = 100
+    run.result_json = {"tool_call_id": str(tool_call.id), "decision": "rejected"}
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="warning",
+            phase="done",
+            percent=100,
+            message="Tool call 已拒绝，未执行写入",
+            payload_json={"tool_call_id": str(tool_call.id)},
+        ),
+    )
+    session.flush()
+    return tool_call
+
+
+def parse_agent_tool_preview(
+    session: Session,
+    run: models.AgentRun,
+    content: str,
+) -> models.ToolCall | None:
+    """解析 XML fallback 或 CHANGES 为受控 preview。"""
+
+    match = re.search(
+        r'<tool_call\s+name="([^"]+)">\s*(.*?)\s*</tool_call>',
+        content,
+        flags=re.DOTALL,
+    )
+    if match:
+        tool_name = match.group(1)
+        try:
+            arguments = json.loads(match.group(2))
+        except json.JSONDecodeError as exc:
+            append_agent_event(
+                session,
+                run.id,
+                AgentEventCreate(
+                    event_type="warning",
+                    phase=run.phase,
+                    percent=run.percent,
+                    message="XML fallback 参数不是合法 JSON",
+                    payload_json={"error": str(exc)},
+                ),
+            )
+            return None
+        return create_tool_call_preview(
+            session,
+            run,
+            tool_name,
+            cast(dict[str, Any], arguments),
+            {"source": "xml_fallback"},
+        )
+    changes_index = content.find("CHANGES")
+    if changes_index >= 0:
+        payload_text = content[changes_index + len("CHANGES") :].strip()
+        try:
+            payload = json.loads(payload_text)
+        except json.JSONDecodeError as exc:
+            append_agent_event(
+                session,
+                run.id,
+                AgentEventCreate(
+                    event_type="warning",
+                    phase=run.phase,
+                    percent=run.percent,
+                    message="CHANGES payload 不是合法 JSON",
+                    payload_json={"error": str(exc)},
+                ),
+            )
+            return None
+        return create_tool_call_preview(
+            session,
+            run,
+            str(payload.get("tool_name")),
+            cast(dict[str, Any], payload.get("arguments") or {}),
+            {"source": "changes", "summary": payload.get("summary")},
+        )
+    return None
+
+
+def run_agent_read_cycle(session: Session, run_id: UUID) -> models.AgentRun:
+    """执行首版 Agent 只读与 preview 周期。"""
+
+    run = session.get(models.AgentRun, run_id)
+    if run is None:
+        raise NotFoundError("Agent run 不存在")
+    if run.payload_json.get("cancel_requested"):
+        run.status = "cancelled"
+        run.phase = "cancelled"
+        append_agent_event(
+            session,
+            run.id,
+            AgentEventCreate(
+                event_type="warning",
+                phase="cancelled",
+                percent=run.percent,
+                message="Agent run 已取消",
+                payload_json={},
+            ),
+        )
+        session.flush()
+        return run
+    update_agent_run_progress(session, run.id, "running", "reading", 25)
+    append_agent_event(
+        session,
+        run.id,
+        AgentEventCreate(
+            event_type="thinking",
+            phase="reading",
+            percent=25,
+            message="读取项目摘要",
+            payload_json={},
+        ),
+    )
+    create_tool_call_preview(session, run, "project.summary", {}, {"source": "runtime"})
+    message = session.scalars(
+        select(models.AgentMessage)
+        .where(models.AgentMessage.run_id == run.id)
+        .order_by(models.AgentMessage.created_at.desc())
+    ).first()
+    if message is not None:
+        parse_agent_tool_preview(session, run, message.content)
+    if run.status == "waiting_confirm":
+        append_agent_event(
+            session,
+            run.id,
+            AgentEventCreate(
+                event_type="thinking",
+                phase="waiting_confirm",
+                percent=run.percent,
+                message="等待用户确认写工具 preview",
+                payload_json={},
+            ),
+        )
+    else:
+        result_json = {"summary": "Agent run 已完成首轮只读分析"}
+        update_agent_run_progress(
+            session,
+            run.id,
+            "succeeded",
+            "done",
+            100,
+            result_json=result_json,
+        )
+        append_agent_event(
+            session,
+            run.id,
+            AgentEventCreate(
+                event_type="done",
+                phase="done",
+                percent=100,
+                message="Agent run 已完成",
+                payload_json={"result": result_json},
+            ),
+        )
+    session.flush()
+    return run
 
 
 def create_task(session: Session, user_id: UUID, data: TaskCreate) -> models.GenerationJob:
