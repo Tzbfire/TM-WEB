@@ -21,7 +21,7 @@
 
 | 阶段 | 文档 | 目标 | 状态 |
 | --- | --- | --- | --- |
-| Phase 0 | [00-迁移基线与基础设施计划](./00-迁移基线与基础设施计划.md) | 建立仓库结构、隔离环境、Docker Compose、基础 CI 和开发规范 | 已部分完成 |
+| Phase 0 | [00-迁移基线与基础设施计划](./00-迁移基线与基础设施计划.md) | 建立仓库结构、隔离环境、Docker Compose、基础 CI 和开发规范 | 已完成 |
 | Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 待开始 |
 | Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 待开始 |
 | Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 待开始 |
@@ -57,11 +57,8 @@
 - `pnpm` workspace 与锁文件。
 - 前端页面入口、任务中心、Agent 控制台、API 类型、SSE hook。
 - `pnpm --filter @tm-web/web build` 验证通过。
-
-尚未完成：
-
-- FastAPI / Celery / Docker Compose 后端基础设施。
+- FastAPI / Celery / Docker Compose 后端基础设施骨架。
 - PostgreSQL / Redis / MinIO 本地编排。
-- Alembic 与数据库模型。
+- `.venv` 隔离脚本、API 测试脚本和前端构建脚本。
 
-因此下一步应继续 Phase 0 的后端与基础设施部分，然后进入 Phase 1。
+下一步应进入 Phase 1：建立 Alembic 与数据库模型，并实现旧 `Storage/` dry-run 导入基础。

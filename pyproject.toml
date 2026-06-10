@@ -1,0 +1,70 @@
+[project]
+name = "tm-web-backend"
+version = "0.1.0"
+description = "天命 Web 后端、Worker 与共享 Python 包"
+requires-python = ">=3.11"
+dependencies = [
+  "alembic>=1.13.2",
+  "boto3>=1.35.0",
+  "celery>=5.4.0",
+  "fastapi>=0.115.0",
+  "psycopg[binary]>=3.2.0",
+  "pydantic-settings>=2.4.0",
+  "python-dotenv>=1.0.1",
+  "redis>=5.0.8",
+  "sqlalchemy>=2.0.32",
+  "uvicorn[standard]>=0.30.6"
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx>=0.27.2",
+  "mypy>=1.11.2",
+  "pytest>=8.3.2",
+  "pytest-asyncio>=0.24.0",
+  "ruff>=0.6.4"
+]
+
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["services/api", "services/worker", "packages/tm_shared", "packages/tm_domain", "packages/tm_ai", "packages/tm_prompts", "packages/tm_storage"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["services/api/tests"]
+pythonpath = [
+  "services/api",
+  "services/worker",
+  "packages/tm_shared",
+  "packages/tm_domain",
+  "packages/tm_ai",
+  "packages/tm_prompts",
+  "packages/tm_storage"
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["services", "packages"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+disable_error_code = ["untyped-decorator"]
+mypy_path = [
+  "services/api",
+  "services/worker",
+  "packages/tm_shared",
+  "packages/tm_domain",
+  "packages/tm_ai",
+  "packages/tm_prompts",
+  "packages/tm_storage"
+]
+packages = ["tm_api", "tm_worker", "tm_shared", "tm_domain", "tm_ai", "tm_prompts", "tm_storage"]

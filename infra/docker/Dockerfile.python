@@ -1,0 +1,16 @@
+FROM python:3.12-slim
+
+WORKDIR /workspace
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+COPY pyproject.toml ./
+COPY services ./services
+COPY packages ./packages
+
+RUN python -m venv /opt/tm-web-venv \
+    && /opt/tm-web-venv/bin/pip install --upgrade pip \
+    && /opt/tm-web-venv/bin/pip install -e '.[dev]'
+
+ENV PATH="/opt/tm-web-venv/bin:${PATH}"

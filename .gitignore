@@ -1,6 +1,33 @@
+# 旧项目
 tianming-novel-ai-writer/
 
 # 前端依赖与构建产物
 node_modules/
 apps/web/node_modules/
 apps/web/.next/
+.pnpm-store/
+
+# Python 隔离环境与缓存
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# 本地环境与运行产物
+.env
+.env.*.local
+!.env.example
+!.env.test.example
+.coverage
+htmlcov/
+
+# 本地基础设施数据
+infra/.data/
+minio-data/
+postgres-data/
+redis-data/

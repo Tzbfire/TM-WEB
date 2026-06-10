@@ -1,0 +1,12 @@
+services:
+  api:
+    environment:
+      TM_ENV: development
+    command: >
+      sh -c "python -m venv /opt/tm-web-venv &&
+      /opt/tm-web-venv/bin/pip install -e '.[dev]' &&
+      /opt/tm-web-venv/bin/uvicorn tm_api.main:app --host 0.0.0.0 --port 8000 --reload"
+
+  worker:
+    environment:
+      TM_ENV: development

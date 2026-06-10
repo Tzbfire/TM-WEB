@@ -1,0 +1,145 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: tm-web-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tm_web}
+      POSTGRES_USER: ${POSTGRES_USER:-tm_web}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tm_web_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - tm_web_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: tm-web-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - tm_web_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: tm-web-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-tmwebminio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-tmwebminiosecret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - tm_web_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  create-buckets:
+    image: minio/mc:latest
+    container_name: tm-web-create-buckets
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-tmwebminio}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-tmwebminiosecret}
+      S3_BUCKET: ${S3_BUCKET:-tm-web-dev}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${S3_ACCESS_KEY_ID} $${S3_SECRET_ACCESS_KEY};
+      mc mb --ignore-existing local/$${S3_BUCKET};
+      mc mb --ignore-existing local/tm-web-test;
+      "
+
+  api:
+    image: python:3.12-slim
+    container_name: tm-web-api
+    working_dir: /workspace
+    command: >
+      sh -c "python -m venv /opt/tm-web-venv &&
+      /opt/tm-web-venv/bin/pip install -e '.[dev]' &&
+      /opt/tm-web-venv/bin/uvicorn tm_api.main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - ../.env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tm_web}:${POSTGRES_PASSWORD:-tm_web_dev_password}@postgres:5432/${POSTGRES_DB:-tm_web}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      S3_ENDPOINT_URL: http://minio:9000
+    ports:
+      - "${TM_API_PORT:-8000}:8000"
+    volumes:
+      - ..:/workspace
+      - tm_web_api_venv:/opt/tm-web-venv
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      create-buckets:
+        condition: service_completed_successfully
+
+  worker:
+    image: python:3.12-slim
+    container_name: tm-web-worker
+    working_dir: /workspace
+    command: >
+      sh -c "python -m venv /opt/tm-web-venv &&
+      /opt/tm-web-venv/bin/pip install -e '.[dev]' &&
+      /opt/tm-web-venv/bin/celery -A tm_worker.celery_app worker --loglevel=INFO"
+    env_file:
+      - ../.env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tm_web}:${POSTGRES_PASSWORD:-tm_web_dev_password}@postgres:5432/${POSTGRES_DB:-tm_web}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      S3_ENDPOINT_URL: http://minio:9000
+    volumes:
+      - ..:/workspace
+      - tm_web_worker_venv:/opt/tm-web-venv
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      create-buckets:
+        condition: service_completed_successfully
+
+  web:
+    image: node:22-alpine
+    container_name: tm-web-web
+    working_dir: /workspace
+    command: sh -c "corepack enable && pnpm install --store-dir /workspace/.pnpm-store && pnpm --filter @tm-web/web dev"
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ..:/workspace
+      - tm_web_pnpm_store:/workspace/.pnpm-store
+    depends_on:
+      - api
+
+volumes:
+  tm_web_postgres_data:
+  tm_web_redis_data:
+  tm_web_minio_data:
+  tm_web_api_venv:
+  tm_web_worker_venv:
+  tm_web_pnpm_store:
