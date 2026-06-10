@@ -240,6 +240,83 @@ def run_generation_job(job_id: str) -> dict[str, Any]:
         session.close()
 
 
+@celery_app.task(name="tm_worker.tasks.run_index_rebuild_job")
+def run_index_rebuild_job(job_id: str) -> dict[str, Any]:
+    """执行 Phase 5 索引重建任务。"""
+
+    settings = get_settings()
+    parsed_job_id = UUID(job_id)
+    session_factory = create_session_factory(settings)
+    session = session_factory()
+    current_percent = 0
+    try:
+        job = session.get(models.GenerationJob, parsed_job_id)
+        if job is None:
+            raise services.NotFoundError("任务不存在")
+        if job.job_type != services.REBUILD_INDEX_JOB_TYPE:
+            raise services.ConflictError("索引任务类型无效")
+        steps = [
+            ("preparing", 10, "准备索引重建"),
+            ("thinking", 30, "分析章节 metadata"),
+            ("validating", 60, "校验索引来源"),
+            ("persisting", 90, "写入索引 metadata"),
+        ]
+        for phase, percent, message in steps:
+            current_percent = percent
+            if _cancel_requested(settings, session, parsed_job_id):
+                _record_event(
+                    settings,
+                    session,
+                    parsed_job_id,
+                    status="cancelled",
+                    phase="cancelled",
+                    percent=percent,
+                    event_type="warning",
+                    message="任务已取消",
+                )
+                return {"status": "cancelled", "job_id": job_id}
+            _record_event(
+                settings,
+                session,
+                parsed_job_id,
+                status="running",
+                phase=phase,
+                percent=percent,
+                event_type="thinking" if phase == "thinking" else "progress",
+                message=message,
+            )
+        result_json = services.rebuild_project_index(session, job)
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="succeeded",
+            phase="done",
+            percent=100,
+            event_type="done",
+            message="索引重建已完成",
+            result_json=result_json,
+            payload_json={"result": result_json},
+        )
+        return {"status": "succeeded", "job_id": job_id, **result_json}
+    except Exception as exc:
+        session.rollback()
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="failed",
+            phase="failed",
+            percent=current_percent,
+            event_type="error",
+            message=str(exc),
+            error_message=str(exc),
+        )
+        return {"status": "failed", "job_id": job_id, "error": str(exc)}
+    finally:
+        session.close()
+
+
 @celery_app.task(name="tm_worker.tasks.run_demo_generation_job")
 def run_demo_generation_job(job_id: str) -> dict[str, Any]:
     """执行 demo 生成任务。"""

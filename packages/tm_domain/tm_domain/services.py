@@ -1,5 +1,7 @@
 """领域服务。"""
 
+import hashlib
+import json
 from collections.abc import Sequence
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -16,8 +18,10 @@ from tm_domain.schemas import (
     AiModelCreate,
     AiProviderCreate,
     AiProviderUpdate,
+    ContextPackageCreate,
     DesignEntityCreate,
     DesignEntityUpdate,
+    FactSnapshotCreate,
     GenerateTaskCreate,
     ProjectCreate,
     PromptTemplateUpdate,
@@ -54,6 +58,17 @@ GENERATE_JOB_TYPES: dict[str, str] = {
     "blueprints": "generate_blueprint",
     "chapters": "generate_chapter",
 }
+
+CONTEXT_SOURCE_ENTITY_TYPES = (
+    "world-rules",
+    "characters",
+    "factions",
+    "locations",
+    "plot-rules",
+    "creative-materials",
+)
+
+REBUILD_INDEX_JOB_TYPE = "rebuild_index"
 
 TASK_STATUSES = {"queued", "running", "retrying", "succeeded", "failed", "cancelled"}
 TASK_TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
@@ -692,6 +707,447 @@ def _input_uuid(input_json: dict[str, Any], key: str) -> UUID | None:
     return value if isinstance(value, UUID) else UUID(str(value))
 
 
+def _context_source_payload(session: Session, project_id: UUID) -> dict[str, Any]:
+    """汇总上下文来源 metadata。"""
+
+    design_entities: dict[str, list[dict[str, Any]]] = {}
+    for entity_type, model in DESIGN_ENTITY_MODELS.items():
+        if entity_type == "module-categories":
+            continue
+        entities = session.scalars(
+            select(model).where(model.project_id == project_id).order_by(model.created_at.asc())
+        ).all()
+        design_entities[entity_type] = [
+            {
+                "id": str(entity.id),
+                "name": entity.name,
+                "description": entity.description,
+                "payload_json": entity.payload_json,
+                "updated_at": entity.updated_at.isoformat() if entity.updated_at else None,
+            }
+            for entity in entities
+        ]
+    chapter_plans = session.scalars(
+        select(models.ChapterPlan)
+        .where(models.ChapterPlan.project_id == project_id)
+        .order_by(
+            models.ChapterPlan.chapter_index.asc(),
+            models.ChapterPlan.created_at.asc(),
+        )
+    ).all()
+    chapters = session.scalars(
+        select(models.GeneratedChapter)
+        .where(models.GeneratedChapter.project_id == project_id)
+        .order_by(
+            models.GeneratedChapter.chapter_index.asc(),
+            models.GeneratedChapter.created_at.asc(),
+        )
+    ).all()
+    return {
+        "design_entities": design_entities,
+        "chapter_plans": [
+            {
+                "id": str(plan.id),
+                "title": plan.title,
+                "chapter_index": plan.chapter_index,
+                "storage_key": plan.storage_key,
+                "content_hash": plan.content_hash,
+                "payload_json": plan.payload_json,
+            }
+            for plan in chapter_plans
+        ],
+        "chapters": [
+            {
+                "id": str(chapter.id),
+                "title": chapter.title,
+                "chapter_index": chapter.chapter_index,
+                "storage_key": chapter.storage_key,
+                "content_hash": chapter.content_hash,
+                "payload_json": chapter.payload_json,
+            }
+            for chapter in chapters
+        ],
+    }
+
+
+def _stable_hash(payload: dict[str, Any]) -> str:
+    """计算稳定哈希。"""
+
+    source = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def _token_estimate(payload: dict[str, Any]) -> int:
+    """估算上下文 token。"""
+
+    source = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return max(1, len(source) // 4)
+
+
+def _record_validation_result(
+    session: Session,
+    project_id: UUID,
+    target_type: str,
+    target_id: UUID | None,
+    check_type: str,
+    result_status: str,
+    severity: str,
+    message: str,
+    payload_json: dict[str, Any] | None = None,
+) -> models.ValidationResult:
+    """写入一条校验结果。"""
+
+    result = models.ValidationResult(
+        project_id=project_id,
+        target_type=target_type,
+        target_id=target_id,
+        check_type=check_type,
+        status=result_status,
+        severity=severity,
+        message=message,
+        payload_json=payload_json or {},
+    )
+    session.add(result)
+    session.flush()
+    return result
+
+
+def build_context_package(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    data: ContextPackageCreate,
+) -> models.ContextPackage:
+    """构建或复用上下文包 metadata。"""
+
+    ensure_project_member(session, user_id, project_id)
+    context_sources = _context_source_payload(session, project_id)
+    source_payload = {
+        "scope_type": data.scope_type,
+        "target_id": str(data.target_id) if data.target_id else None,
+        "generation_type": data.generation_type,
+        "sources": context_sources,
+        "request": data.payload_json,
+    }
+    source_hash = _stable_hash(source_payload)
+    existing = session.scalar(
+        select(models.ContextPackage).where(
+            models.ContextPackage.project_id == project_id,
+            models.ContextPackage.source_hash == source_hash,
+            models.ContextPackage.status == "succeeded",
+        )
+    )
+    if existing is not None:
+        return existing
+    context_id = f"ctx_{source_hash[:24]}"
+    content_hash = _stable_hash({"context_id": context_id, "source_hash": source_hash})
+    package = models.ContextPackage(
+        context_id=context_id,
+        project_id=project_id,
+        scope_type=data.scope_type,
+        target_id=data.target_id,
+        generation_type=data.generation_type,
+        source_hash=source_hash,
+        storage_key=f"projects/{project_id}/context/{context_id}.json",
+        content_hash=content_hash,
+        token_estimate=_token_estimate(source_payload),
+        status="succeeded",
+        payload_json={
+            "summary": "上下文包已构建",
+            "source_counts": {
+                "design_entities": sum(
+                    len(items) for items in context_sources["design_entities"].values()
+                ),
+                "chapter_plans": len(context_sources["chapter_plans"]),
+                "chapters": len(context_sources["chapters"]),
+            },
+            "token_budget": data.token_budget,
+            "request": data.payload_json,
+        },
+    )
+    session.add(package)
+    session.flush()
+    history = models.PackageHistory(
+        context_package_id=package.id,
+        status="succeeded",
+        payload_json={"source_hash": source_hash, "context_id": context_id},
+    )
+    session.add(history)
+    session.flush()
+    return package
+
+
+def list_context_packages(
+    session: Session, user_id: UUID, project_id: UUID
+) -> Sequence[models.ContextPackage]:
+    """列出上下文包。"""
+
+    ensure_project_member(session, user_id, project_id)
+    return session.scalars(
+        select(models.ContextPackage)
+        .where(models.ContextPackage.project_id == project_id)
+        .order_by(models.ContextPackage.created_at.desc())
+    ).all()
+
+
+def get_context_package(
+    session: Session, user_id: UUID, project_id: UUID, context_id: str
+) -> models.ContextPackage:
+    """读取上下文包。"""
+
+    ensure_project_member(session, user_id, project_id)
+    package = session.scalar(
+        select(models.ContextPackage).where(
+            models.ContextPackage.project_id == project_id,
+            models.ContextPackage.context_id == context_id,
+        )
+    )
+    if package is None:
+        raise NotFoundError("上下文包不存在")
+    return package
+
+
+def create_fact_snapshot(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    data: FactSnapshotCreate,
+) -> models.FactSnapshot:
+    """创建事实快照。"""
+
+    ensure_project_member(session, user_id, project_id)
+    source_payload = _context_source_payload(session, project_id)
+    facts: list[dict[str, Any]] = []
+    for entity_type, entities in source_payload["design_entities"].items():
+        facts.extend(
+            {
+                "source_type": entity_type,
+                "source_id": entity["id"],
+                "title": entity["name"],
+            }
+            for entity in entities
+        )
+    facts.extend(
+        {"source_type": "chapter-plans", "source_id": plan["id"], "title": plan["title"]}
+        for plan in source_payload["chapter_plans"]
+    )
+    facts.extend(
+        {"source_type": "chapters", "source_id": chapter["id"], "title": chapter["title"]}
+        for chapter in source_payload["chapters"]
+    )
+    source_hash = _stable_hash({"facts": facts, "request": data.payload_json})
+    latest = session.scalars(
+        select(models.FactSnapshot)
+        .where(models.FactSnapshot.project_id == project_id)
+        .order_by(models.FactSnapshot.snapshot_version.desc())
+    ).first()
+    snapshot_version = 1 if latest is None else latest.snapshot_version + 1
+    content_hash = _stable_hash({"snapshot_version": snapshot_version, "source_hash": source_hash})
+    snapshot = models.FactSnapshot(
+        project_id=project_id,
+        snapshot_version=snapshot_version,
+        source_hash=source_hash,
+        fact_count=len(facts),
+        storage_key=f"projects/{project_id}/facts/snapshots/{snapshot_version}.json",
+        content_hash=content_hash,
+        payload_json={"facts": facts, "request": data.payload_json},
+    )
+    session.add(snapshot)
+    session.flush()
+    return snapshot
+
+
+def list_fact_snapshots(
+    session: Session, user_id: UUID, project_id: UUID
+) -> Sequence[models.FactSnapshot]:
+    """列出事实快照。"""
+
+    ensure_project_member(session, user_id, project_id)
+    return session.scalars(
+        select(models.FactSnapshot)
+        .where(models.FactSnapshot.project_id == project_id)
+        .order_by(models.FactSnapshot.snapshot_version.desc())
+    ).all()
+
+
+def run_generation_gate(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    artifact_type: str,
+    data: GenerateTaskCreate,
+) -> None:
+    """执行生成前门控校验。"""
+
+    ensure_project_member(session, user_id, project_id)
+    source_payload = _context_source_payload(session, project_id)
+    design_count = sum(len(items) for items in source_payload["design_entities"].values())
+    checks: list[tuple[str, str, str, str, dict[str, Any]]] = []
+    if design_count == 0:
+        checks.append(("required_design", "failed", "error", "项目缺少必要设计资料", {}))
+    else:
+        checks.append(
+            (
+                "required_design",
+                "passed",
+                "info",
+                "项目设计资料可用",
+                {"count": design_count},
+            )
+        )
+    if artifact_type == "chapters" and not data.input_json.get("chapter_plan_id"):
+        checks.append(("chapter_plan", "failed", "error", "章节生成必须指定章节规划", {}))
+    token_budget = int(data.input_json.get("token_budget", 128000))
+    estimate = _token_estimate(source_payload)
+    if estimate > token_budget:
+        checks.append(
+            (
+                "token_budget",
+                "failed",
+                "error",
+                "上下文 token 估算超过预算",
+                {"token_estimate": estimate, "token_budget": token_budget},
+            )
+        )
+    else:
+        checks.append(
+            (
+                "token_budget",
+                "passed",
+                "info",
+                "上下文 token 估算在预算内",
+                {"token_estimate": estimate, "token_budget": token_budget},
+            )
+        )
+    failed_messages = []
+    for check_type, result_status, severity, message, payload_json in checks:
+        _record_validation_result(
+            session,
+            project_id,
+            target_type=artifact_type,
+            target_id=None,
+            check_type=check_type,
+            result_status=result_status,
+            severity=severity,
+            message=message,
+            payload_json=payload_json,
+        )
+        if result_status == "failed":
+            failed_messages.append(message)
+    if failed_messages:
+        raise ConflictError("；".join(failed_messages))
+
+
+def list_validation_results(
+    session: Session, user_id: UUID, project_id: UUID
+) -> Sequence[models.ValidationResult]:
+    """列出校验结果。"""
+
+    ensure_project_member(session, user_id, project_id)
+    return session.scalars(
+        select(models.ValidationResult)
+        .where(models.ValidationResult.project_id == project_id)
+        .order_by(models.ValidationResult.created_at.desc())
+    ).all()
+
+
+def create_index_rebuild_task(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    input_json: dict[str, Any] | None = None,
+) -> models.GenerationJob:
+    """创建索引重建后台任务。"""
+
+    return create_task(
+        session,
+        user_id,
+        TaskCreate(
+            project_id=project_id,
+            job_type=REBUILD_INDEX_JOB_TYPE,
+            title="重建项目索引",
+            input_json=input_json or {},
+        ),
+    )
+
+
+def rebuild_project_index(session: Session, job: models.GenerationJob) -> dict[str, Any]:
+    """重建项目索引 metadata。"""
+
+    project_id = job.project_id
+    existing_chunks = session.scalars(
+        select(models.ChapterChunk)
+        .join(models.GeneratedChapter, models.GeneratedChapter.id == models.ChapterChunk.chapter_id)
+        .where(models.GeneratedChapter.project_id == project_id)
+    ).all()
+    for chunk in existing_chunks:
+        session.delete(chunk)
+    for item in session.scalars(
+        select(models.IndexItem).where(models.IndexItem.project_id == project_id)
+    ).all():
+        session.delete(item)
+    session.flush()
+
+    index_count = 0
+    chunk_count = 0
+    chapters = session.scalars(
+        select(models.GeneratedChapter)
+        .where(models.GeneratedChapter.project_id == project_id)
+        .order_by(models.GeneratedChapter.chapter_index.asc())
+    ).all()
+    for chapter in chapters:
+        item = models.IndexItem(
+            project_id=project_id,
+            source_type="chapter",
+            source_id=chapter.id,
+            title=chapter.title,
+            storage_key=chapter.storage_key,
+            content_hash=chapter.content_hash,
+            payload_json={
+                "chapter_index": chapter.chapter_index,
+                "summary": chapter.payload_json.get("summary"),
+            },
+        )
+        session.add(item)
+        index_count += 1
+        versions = session.scalars(
+            select(models.ChapterVersion)
+            .where(models.ChapterVersion.chapter_id == chapter.id)
+            .order_by(models.ChapterVersion.version_number.asc())
+        ).all()
+        for version in versions or []:
+            chunk_payload = {
+                "chapter_id": str(chapter.id),
+                "version_number": version.version_number,
+                "summary": version.payload_json.get("summary"),
+            }
+            chunk = models.ChapterChunk(
+                chapter_id=chapter.id,
+                chunk_index=version.version_number,
+                storage_key=version.storage_key,
+                content_hash=version.content_hash,
+                token_estimate=_token_estimate(chunk_payload),
+                payload_json=chunk_payload,
+            )
+            session.add(chunk)
+            chunk_count += 1
+    session.flush()
+    return {"index_items": index_count, "chapter_chunks": chunk_count}
+
+
+def list_index_items(
+    session: Session, user_id: UUID, project_id: UUID
+) -> Sequence[models.IndexItem]:
+    """列出索引项。"""
+
+    ensure_project_member(session, user_id, project_id)
+    return session.scalars(
+        select(models.IndexItem)
+        .where(models.IndexItem.project_id == project_id)
+        .order_by(models.IndexItem.created_at.desc())
+    ).all()
+
+
 def create_generate_task(
     session: Session,
     user_id: UUID,
@@ -714,6 +1170,7 @@ def create_generate_task(
         and session.get(models.PromptTemplate, data.prompt_template_id) is None
     ):
         raise NotFoundError("Prompt 模板不存在")
+    run_generation_gate(session, user_id, project_id, artifact_type, data)
     title = data.title or {
         "generate_outline": "生成大纲",
         "generate_volume": "生成分卷设计",

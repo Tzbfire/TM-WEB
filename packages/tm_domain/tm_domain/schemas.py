@@ -397,6 +397,111 @@ class ChapterDetailRead(ChapterRead):
     versions: list[ChapterVersionRead] = Field(default_factory=list)
 
 
+class ContextPackageCreate(BaseModel):
+    """创建上下文包请求。"""
+
+    scope_type: str = Field(default="project", min_length=1, max_length=64)
+    target_id: UUID | None = None
+    generation_type: str = Field(default="general", min_length=1, max_length=64)
+    token_budget: int | None = Field(default=None, ge=1)
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class ContextPackageRead(BaseModel):
+    """上下文包 metadata 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    context_id: str
+    project_id: UUID
+    scope_type: str
+    target_id: UUID | None
+    generation_type: str
+    source_hash: str
+    storage_key: str | None
+    content_hash: str | None
+    token_estimate: int
+    status: str
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class FactSnapshotCreate(BaseModel):
+    """创建事实快照请求。"""
+
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class FactSnapshotRead(BaseModel):
+    """事实快照响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    snapshot_version: int
+    source_hash: str
+    fact_count: int
+    storage_key: str | None
+    content_hash: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ValidationResultRead(BaseModel):
+    """校验结果响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    target_type: str
+    target_id: UUID | None
+    check_type: str
+    status: str
+    severity: str
+    message: str
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class IndexItemRead(BaseModel):
+    """索引项响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    source_type: str
+    source_id: UUID | None
+    title: str
+    storage_key: str | None
+    content_hash: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChapterChunkRead(BaseModel):
+    """章节 chunk 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    chapter_id: UUID
+    chunk_index: int
+    storage_key: str | None
+    content_hash: str | None
+    token_estimate: int
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
 class TaskCreate(BaseModel):
     """创建后台任务请求。"""
 

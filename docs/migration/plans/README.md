@@ -26,7 +26,7 @@
 | Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 已完成 |
 | Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 已完成 |
 | Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 已完成 |
-| Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 待开始 |
+| Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 已完成 |
 | Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 待开始 |
 | Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 待开始 |
 | Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 待开始 |
@@ -75,4 +75,8 @@
 - Phase 4 Generate API 可创建大纲、分卷、章节规划、蓝图、章节生成后台任务，并派发到 Celery `run_generation_job`。
 - Phase 4 worker 以确定性 `storage_key` / `content_hash` 写入生成结果 metadata 和章节版本 metadata，章节 API 不返回普通 `content` / `body` 字段。
 - Phase 4 前端 `/projects/[projectId]/generate`、`/chapters`、`/chapters/[chapterId]` 已展示生成结果、章节 metadata 与版本历史。
+- Phase 5 数据模型与 Alembic 迁移已补齐 `content_guides`、`context_packages`、`fact_snapshots`、`package_histories`、`validation_results`、`change_detection_records`、`index_items`、`chapter_chunks`、`embeddings`。
+- Phase 5 上下文打包服务可生成可复用 `context_id`，事实快照支持版本递增，GenerationGate 可写入校验结果并阻止失败生成任务入队。
+- Phase 5 索引重建已接入 Celery `run_index_rebuild_job`，worker 可生成 `index_items` 与 `chapter_chunks` metadata。
+- Phase 5 前端 `/projects/[projectId]/context`、`/validation`、`/package` 已接入上下文包、事实快照、校验结果和索引重建入口。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。

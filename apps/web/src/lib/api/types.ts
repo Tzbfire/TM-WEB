@@ -198,6 +198,83 @@ export interface ChapterDetail extends ChapterSummary {
   versions: ChapterVersion[];
 }
 
+export interface ContextPackageRequest {
+  scope_type?: string;
+  target_id?: string | null;
+  generation_type?: string;
+  token_budget?: number | null;
+  payload_json?: Record<string, unknown>;
+}
+
+export interface ContextPackage {
+  id: string;
+  context_id: string;
+  project_id: string;
+  scope_type: string;
+  target_id?: string | null;
+  generation_type: string;
+  source_hash: string;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  token_estimate: number;
+  status: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FactSnapshot {
+  id: string;
+  project_id: string;
+  snapshot_version: number;
+  source_hash: string;
+  fact_count: number;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ValidationResult {
+  id: string;
+  project_id: string;
+  target_type: string;
+  target_id?: string | null;
+  check_type: string;
+  status: string;
+  severity: string;
+  message: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IndexItem {
+  id: string;
+  project_id: string;
+  source_type: string;
+  source_id?: string | null;
+  title: string;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChapterChunk {
+  id: string;
+  chapter_id: string;
+  chunk_index: number;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  token_estimate: number;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TaskRead {
   id: string;
   project_id: string;

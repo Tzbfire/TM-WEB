@@ -25,6 +25,17 @@ def _headers(user_id: str) -> dict[str, str]:
     return {"X-TM-User-Id": user_id}
 
 
+def _create_design_seed(client: TestClient, user_id: str, project_id: str) -> None:
+    """创建通过 GenerationGate 所需的设计资料。"""
+
+    response = client.post(
+        f"/api/projects/{project_id}/design/world-rules",
+        headers=_headers(user_id),
+        json={"name": "基础世界规则", "payload_json": {"source": "test"}},
+    )
+    assert response.status_code == 201
+
+
 def _create_generated_result(
     client: TestClient,
     job_id: str,
@@ -69,6 +80,7 @@ def test_create_generate_task_enqueues_celery(monkeypatch: pytest.MonkeyPatch) -
     client = build_client()
     user = create_user(client, "phase4-generate@example.com")
     project = create_project(client, user["id"])
+    _create_design_seed(client, user["id"], project["id"])
     monkeypatch.setattr(GENERATE_DELAY_PATH, lambda _job_id: FakeAsyncResult())
 
     response = client.post(
@@ -92,12 +104,38 @@ def test_create_generate_task_enqueues_celery(monkeypatch: pytest.MonkeyPatch) -
     assert artifacts_response.json() == []
 
 
+def test_generation_gate_failure_does_not_enqueue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """门控失败时不启动生成任务。"""
+
+    client = build_client()
+    user = create_user(client, "phase4-gate-failed@example.com")
+    project = create_project(client, user["id"])
+    enqueued: list[str] = []
+
+    def fake_delay(job_id: str) -> FakeAsyncResult:
+        enqueued.append(job_id)
+        return FakeAsyncResult()
+
+    monkeypatch.setattr(GENERATE_DELAY_PATH, fake_delay)
+
+    response = client.post(
+        f"/api/projects/{project['id']}/generate/outlines/tasks",
+        headers=_headers(user["id"]),
+        json={"title": "缺少设计资料", "input_json": {"source": "web"}},
+    )
+
+    assert response.status_code == 409
+    assert "项目缺少必要设计资料" in response.json()["detail"]
+    assert enqueued == []
+
+
 def test_list_generate_artifacts_keeps_subtype_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """生成结果列表保留分卷等 subtype metadata 字段。"""
 
     client = build_client()
     user = create_user(client, "phase4-volume@example.com")
     project = create_project(client, user["id"])
+    _create_design_seed(client, user["id"], project["id"])
     monkeypatch.setattr(GENERATE_DELAY_PATH, lambda _job_id: FakeAsyncResult())
     task_response = client.post(
         f"/api/projects/{project['id']}/generate/volumes/tasks",
@@ -128,6 +166,7 @@ def test_other_user_cannot_access_generate_artifacts(monkeypatch: pytest.MonkeyP
     owner = create_user(client, "phase4-owner@example.com")
     other = create_user(client, "phase4-other@example.com")
     project = create_project(client, owner["id"])
+    _create_design_seed(client, owner["id"], project["id"])
     monkeypatch.setattr(GENERATE_DELAY_PATH, lambda _job_id: FakeAsyncResult())
     task_response = client.post(
         f"/api/projects/{project['id']}/generate/blueprints/tasks",

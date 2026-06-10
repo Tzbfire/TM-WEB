@@ -27,6 +27,13 @@ export const endpoints = {
     `/api/projects/${projectId}/chapters/${chapterId}`,
   chapterVersions: (projectId: string, chapterId: string) =>
     `/api/projects/${projectId}/chapters/${chapterId}/versions`,
+  contextPackages: (projectId: string) => `/api/projects/${projectId}/context/packages`,
+  contextPackage: (projectId: string, contextId: string) =>
+    `/api/projects/${projectId}/context/packages/${contextId}`,
+  factSnapshots: (projectId: string) => `/api/projects/${projectId}/facts/snapshots`,
+  validationResults: (projectId: string) => `/api/projects/${projectId}/validation/results`,
+  indexRebuild: (projectId: string) => `/api/projects/${projectId}/index/rebuild`,
+  indexItems: (projectId: string) => `/api/projects/${projectId}/index/items`,
   agentRuns: "/api/agent/runs",
   agentRun: (runId: string) => `/api/agent/runs/${runId}`,
   agentRunEvents: (runId: string) => `/api/agent/runs/${runId}/events`

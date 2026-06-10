@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 from test_phase1_design import create_project
 from test_phase1_projects import build_client, create_user
-from tm_domain.schemas import GenerateTaskCreate
+from tm_domain.schemas import DesignEntityCreate, GenerateTaskCreate
 
 from tm_domain import services
 
@@ -23,12 +23,36 @@ def _create_chapter(client: TestClient, user_id: str, project_id: str) -> str:
     session_factory = cast(Any, client.app).state.session_factory
     session = session_factory()
     try:
+        services.create_design_entity(
+            session,
+            UUID(user_id),
+            UUID(project_id),
+            "world-rules",
+            DesignEntityCreate(name="基础规则", payload_json={"source": "test"}),
+        )
+        plan_job = services.create_generate_task(
+            session,
+            UUID(user_id),
+            UUID(project_id),
+            "chapter-plans",
+            GenerateTaskCreate(title="章节规划", input_json={"chapter_index": 1}),
+        )
+        plan = services.create_generated_result_for_job(
+            session,
+            plan_job,
+            storage_key=f"projects/{project_id}/generated/{plan_job.id}.md",
+            content_hash="chapter-plan-hash",
+            payload_json={"summary": "章节规划"},
+        )
         job = services.create_generate_task(
             session,
             UUID(user_id),
             UUID(project_id),
             "chapters",
-            GenerateTaskCreate(title="第一章", input_json={"chapter_index": 1}),
+            GenerateTaskCreate(
+                title="第一章",
+                input_json={"chapter_index": 1, "chapter_plan_id": str(plan.id)},
+            ),
         )
         chapter = services.create_generated_result_for_job(
             session,

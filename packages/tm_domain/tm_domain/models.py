@@ -282,6 +282,168 @@ class ChapterVersion(UuidMixin, TimestampMixin, Base):
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
+class ContentGuide(UuidMixin, TimestampMixin, Base):
+    """项目上下文指南 metadata。"""
+
+    __tablename__ = "content_guides"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    guide_type: Mapped[str] = mapped_column(String(64), default="project", index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ContextPackage(UuidMixin, TimestampMixin, Base):
+    """上下文包 metadata。"""
+
+    __tablename__ = "context_packages"
+    __table_args__ = (
+        UniqueConstraint("project_id", "source_hash", name="uq_context_packages_project_source"),
+    )
+
+    context_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    scope_type: Mapped[str] = mapped_column(String(64), default="project", index=True)
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True, index=True
+    )
+    generation_type: Mapped[str] = mapped_column(String(64), default="general", index=True)
+    source_hash: Mapped[str] = mapped_column(String(128), index=True)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    token_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), default="succeeded", index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class FactSnapshot(UuidMixin, TimestampMixin, Base):
+    """事实快照版本 metadata。"""
+
+    __tablename__ = "fact_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "snapshot_version",
+            name="uq_fact_snapshots_project_version",
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    snapshot_version: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    source_hash: Mapped[str] = mapped_column(String(128), index=True)
+    fact_count: Mapped[int] = mapped_column(Integer, default=0)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class PackageHistory(UuidMixin, TimestampMixin, Base):
+    """上下文打包历史。"""
+
+    __tablename__ = "package_histories"
+
+    context_package_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("context_packages.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="succeeded", index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ValidationResult(UuidMixin, TimestampMixin, Base):
+    """生成门控与校验结果。"""
+
+    __tablename__ = "validation_results"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    target_type: Mapped[str] = mapped_column(String(64), index=True)
+    target_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True, index=True
+    )
+    check_type: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    severity: Mapped[str] = mapped_column(String(32), default="info", index=True)
+    message: Mapped[str] = mapped_column(Text)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ChangeDetectionRecord(UuidMixin, TimestampMixin, Base):
+    """变更检测记录。"""
+
+    __tablename__ = "change_detection_records"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    source_type: Mapped[str] = mapped_column(String(64), index=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True, index=True
+    )
+    previous_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    current_hash: Mapped[str] = mapped_column(String(128), index=True)
+    change_type: Mapped[str] = mapped_column(String(64), index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class IndexItem(UuidMixin, TimestampMixin, Base):
+    """可检索索引项 metadata。"""
+
+    __tablename__ = "index_items"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    source_type: Mapped[str] = mapped_column(String(64), index=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(180))
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class ChapterChunk(UuidMixin, TimestampMixin, Base):
+    """章节 chunk metadata。"""
+
+    __tablename__ = "chapter_chunks"
+    __table_args__ = (
+        UniqueConstraint("chapter_id", "chunk_index", name="uq_chapter_chunks_chapter_index"),
+    )
+
+    chapter_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("generated_chapters.id", ondelete="CASCADE"), index=True
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    token_estimate: Mapped[int] = mapped_column(Integer, default=0)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class Embedding(UuidMixin, TimestampMixin, Base):
+    """Embedding 引用 metadata。"""
+
+    __tablename__ = "embeddings"
+
+    index_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("index_items.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(120), index=True)
+    model: Mapped[str] = mapped_column(String(180), index=True)
+    vector_ref: Mapped[str] = mapped_column(String(500))
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
 class AiProvider(UuidMixin, TimestampMixin, Base):
     """AI Provider 元数据。"""
 
