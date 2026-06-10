@@ -10,6 +10,7 @@ from tm_api.routes.imports import router as imports_router
 from tm_api.routes.projects import router as projects_router
 from tm_api.routes.prompts import router as prompts_router
 from tm_api.routes.providers import router as providers_router
+from tm_api.routes.tasks import router as tasks_router
 from tm_api.routes.users import router as users_router
 
 
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
     app.include_router(prompts_router, prefix="/api")
     app.include_router(providers_router, prefix="/api")
     app.include_router(imports_router, prefix="/api")
+    app.include_router(tasks_router, prefix="/api")
     return app
 
 

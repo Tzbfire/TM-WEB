@@ -1,5 +1,6 @@
 """领域层 Pydantic schema。"""
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -79,6 +80,72 @@ class PromptSyncResult(BaseModel):
     categories: int
     templates: int
     versions: int
+
+
+
+class TaskCreate(BaseModel):
+    """创建后台任务请求。"""
+
+    project_id: UUID
+    job_type: str = Field(default="demo_generation", min_length=1, max_length=64)
+    title: str = Field(default="Demo 生成任务", min_length=1, max_length=180)
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskRead(BaseModel):
+    """后台任务响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    batch_id: UUID | None
+    celery_task_id: str | None
+    job_type: str
+    title: str
+    status: str
+    phase: str
+    percent: int
+    input_json: dict[str, Any]
+    result_json: dict[str, Any] | None
+    error_message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class TaskEventCreate(BaseModel):
+    """创建任务事件请求。"""
+
+    event_type: str = Field(min_length=1, max_length=32)
+    phase: str = Field(min_length=1, max_length=32)
+    percent: int | None = Field(default=None, ge=0, le=100)
+    message: str | None = None
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskEventRead(BaseModel):
+    """任务事件响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    job_id: UUID
+    event_type: str
+    type: str
+    phase: str
+    percent: int | None
+    message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class TaskActionResult(BaseModel):
+    """任务操作响应。"""
+
+    job_id: UUID
+    status: str
+    message: str
 
 
 class LegacyImportRequest(BaseModel):

@@ -30,10 +30,10 @@ export async function fetchJson<TResponse, TBody = unknown>(path: string, option
 }
 
 export const apiClient = {
-  get: <TResponse>(path: string) => fetchJson<TResponse>(path),
-  post: <TResponse, TBody = unknown>(path: string, body?: TBody) =>
-    fetchJson<TResponse, TBody>(path, { method: "POST", body }),
-  patch: <TResponse, TBody = unknown>(path: string, body?: TBody) =>
-    fetchJson<TResponse, TBody>(path, { method: "PATCH", body }),
-  delete: <TResponse>(path: string) => fetchJson<TResponse>(path, { method: "DELETE" })
+  get: <TResponse>(path: string, options?: RequestOptions<unknown>) => fetchJson<TResponse>(path, options),
+  post: <TResponse, TBody = unknown>(path: string, body?: TBody, options: Omit<RequestOptions<TBody>, "body" | "method"> = {}) =>
+    fetchJson<TResponse, TBody>(path, { ...options, method: "POST", body }),
+  patch: <TResponse, TBody = unknown>(path: string, body?: TBody, options: Omit<RequestOptions<TBody>, "body" | "method"> = {}) =>
+    fetchJson<TResponse, TBody>(path, { ...options, method: "PATCH", body }),
+  delete: <TResponse>(path: string, options?: RequestOptions<unknown>) => fetchJson<TResponse>(path, { ...options, method: "DELETE" })
 };

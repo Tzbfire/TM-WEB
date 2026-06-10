@@ -23,6 +23,7 @@ def build_client() -> TestClient:
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     app = create_app()
+    app.state.session_factory = session_factory
 
     def override_session() -> Generator[Session, None, None]:
         session = session_factory()

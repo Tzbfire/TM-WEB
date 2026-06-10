@@ -8,7 +8,7 @@ import { useEventSource } from "@/lib/sse/use-event-source";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
-export function useTaskEvents(jobId: string, initialEvents: JobEvent[] = []) {
+export function useTaskEvents(jobId: string, initialEvents: JobEvent[] = [], enabled = true) {
   const [current, setCurrent] = React.useState<JobEvent[]>(initialEvents);
   const parse = React.useCallback(parseJobEvent, []);
   const onEvent = React.useCallback((event: JobEvent) => {
@@ -16,7 +16,8 @@ export function useTaskEvents(jobId: string, initialEvents: JobEvent[] = []) {
   }, []);
 
   const stream = useEventSource<JobEvent>({
-    url: `${API_BASE_URL}${endpoints.taskEvents(jobId)}`,
+    url: jobId ? `${API_BASE_URL}${endpoints.taskEvents(jobId)}` : undefined,
+    enabled,
     parse,
     onEvent
   });

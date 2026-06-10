@@ -8,7 +8,14 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from tm_domain import models
-from tm_domain.schemas import DesignEntityCreate, DesignEntityUpdate, ProjectCreate, UserCreate
+from tm_domain.schemas import (
+    DesignEntityCreate,
+    DesignEntityUpdate,
+    ProjectCreate,
+    TaskCreate,
+    TaskEventCreate,
+    UserCreate,
+)
 
 ProjectEntity = TypeVar("ProjectEntity", bound=models.ProjectEntityMixin)
 
@@ -20,6 +27,32 @@ DESIGN_ENTITY_MODELS: dict[str, type[Any]] = {
     "plot-rules": models.PlotRule,
     "creative-materials": models.CreativeMaterial,
     "module-categories": models.ModuleCategory,
+}
+
+
+TASK_STATUSES = {"queued", "running", "retrying", "succeeded", "failed", "cancelled"}
+TASK_TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
+TASK_PHASES = {
+    "preparing",
+    "thinking",
+    "drafting",
+    "rewriting",
+    "validating",
+    "polishing",
+    "persisting",
+    "done",
+    "failed",
+    "cancelled",
+}
+TASK_EVENT_TYPES = {
+    "progress",
+    "chunk",
+    "thinking",
+    "tool_call",
+    "tool_result",
+    "warning",
+    "error",
+    "done",
 }
 
 
@@ -207,6 +240,7 @@ def update_design_entity(
     return entity
 
 
+
 def delete_design_entity(
     session: Session,
     user_id: UUID,
@@ -219,3 +253,168 @@ def delete_design_entity(
     entity = get_design_entity(session, user_id, project_id, entity_type, entity_id)
     session.delete(entity)
     session.flush()
+
+
+def create_task(session: Session, user_id: UUID, data: TaskCreate) -> models.GenerationJob:
+    """创建后台任务。"""
+
+    ensure_project_member(session, user_id, data.project_id)
+    job = models.GenerationJob(
+        project_id=data.project_id,
+        job_type=data.job_type,
+        title=data.title,
+        status="queued",
+        phase="preparing",
+        percent=0,
+        input_json=data.input_json,
+        payload_json={},
+    )
+    session.add(job)
+    session.flush()
+    return job
+
+
+def list_tasks_for_user(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID | None = None,
+) -> Sequence[models.GenerationJob]:
+    """列出当前用户可访问任务。"""
+
+    get_user(session, user_id)
+    statement = (
+        select(models.GenerationJob)
+        .join(
+            models.ProjectMember,
+            models.ProjectMember.project_id == models.GenerationJob.project_id,
+        )
+        .where(models.ProjectMember.user_id == user_id)
+        .order_by(models.GenerationJob.created_at.desc())
+    )
+    if project_id is not None:
+        ensure_project_member(session, user_id, project_id)
+        statement = statement.where(models.GenerationJob.project_id == project_id)
+    return session.scalars(statement).all()
+
+
+def get_task_for_user(session: Session, user_id: UUID, job_id: UUID) -> models.GenerationJob:
+    """按用户作用域读取任务。"""
+
+    job = session.scalar(
+        select(models.GenerationJob)
+        .join(
+            models.ProjectMember,
+            models.ProjectMember.project_id == models.GenerationJob.project_id,
+        )
+        .where(models.ProjectMember.user_id == user_id, models.GenerationJob.id == job_id)
+    )
+    if job is None:
+        raise NotFoundError("任务不存在或无权访问")
+    return job
+
+
+def list_task_events_for_user(
+    session: Session,
+    user_id: UUID,
+    job_id: UUID,
+) -> Sequence[models.GenerationEvent]:
+    """列出当前用户可访问任务事件。"""
+
+    get_task_for_user(session, user_id, job_id)
+    return session.scalars(
+        select(models.GenerationEvent)
+        .where(models.GenerationEvent.job_id == job_id)
+        .order_by(models.GenerationEvent.created_at.asc())
+    ).all()
+
+
+def append_task_event(
+    session: Session,
+    job_id: UUID,
+    data: TaskEventCreate,
+) -> models.GenerationEvent:
+    """追加任务事件。"""
+
+    if data.event_type not in TASK_EVENT_TYPES:
+        raise ConflictError("任务事件类型无效")
+    if data.phase not in TASK_PHASES:
+        raise ConflictError("任务阶段无效")
+    event = models.GenerationEvent(
+        job_id=job_id,
+        event_type=data.event_type,
+        phase=data.phase,
+        percent=data.percent,
+        message=data.message,
+        payload_json=data.payload_json,
+    )
+    session.add(event)
+    session.flush()
+    return event
+
+
+def update_task_progress(
+    session: Session,
+    job_id: UUID,
+    status: str,
+    phase: str,
+    percent: int,
+    error_message: str | None = None,
+    result_json: dict[str, Any] | None = None,
+) -> models.GenerationJob:
+    """更新任务状态与进度。"""
+
+    if status not in TASK_STATUSES:
+        raise ConflictError("任务状态无效")
+    if phase not in TASK_PHASES:
+        raise ConflictError("任务阶段无效")
+    job = session.get(models.GenerationJob, job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+    job.status = status
+    job.phase = phase
+    job.percent = max(0, min(100, percent))
+    if error_message is not None:
+        job.error_message = error_message
+    if result_json is not None:
+        job.result_json = result_json
+    session.flush()
+    return job
+
+
+def set_task_celery_id(session: Session, job_id: UUID, celery_task_id: str) -> models.GenerationJob:
+    """记录 Celery task id。"""
+
+    job = session.get(models.GenerationJob, job_id)
+    if job is None:
+        raise NotFoundError("任务不存在")
+    job.celery_task_id = celery_task_id
+    session.flush()
+    return job
+
+
+def mark_task_cancel_requested(
+    session: Session, user_id: UUID, job_id: UUID
+) -> models.GenerationJob:
+    """标记任务请求取消。"""
+
+    job = get_task_for_user(session, user_id, job_id)
+    if job.status in TASK_TERMINAL_STATUSES:
+        return job
+    job.payload_json = {**job.payload_json, "cancel_requested": True}
+    session.flush()
+    return job
+
+
+def prepare_task_retry(session: Session, user_id: UUID, job_id: UUID) -> models.GenerationJob:
+    """准备任务重试。"""
+
+    job = get_task_for_user(session, user_id, job_id)
+    if job.status not in {"failed", "cancelled"}:
+        raise ConflictError("只有失败或已取消任务可以重试")
+    job.status = "retrying"
+    job.phase = "preparing"
+    job.percent = 0
+    job.error_message = None
+    job.payload_json = {**job.payload_json, "cancel_requested": False}
+    session.flush()
+    return job

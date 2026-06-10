@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON, Uuid
@@ -292,6 +292,57 @@ class Skill(UuidMixin, TimestampMixin, Base):
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(180))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class GenerationBatch(UuidMixin, TimestampMixin, Base):
+    """生成任务批次。"""
+
+    __tablename__ = "generation_batches"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(180))
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class GenerationJob(UuidMixin, TimestampMixin, Base):
+    """后台生成任务。"""
+
+    __tablename__ = "generation_jobs"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("generation_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    celery_task_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    job_type: Mapped[str] = mapped_column(String(64), default="demo_generation")
+    title: Mapped[str] = mapped_column(String(180))
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    phase: Mapped[str] = mapped_column(String(32), default="preparing")
+    percent: Mapped[int] = mapped_column(Integer, default=0)
+    input_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JsonPayload, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class GenerationEvent(UuidMixin, TimestampMixin, Base):
+    """生成任务事件。"""
+
+    __tablename__ = "generation_events"
+
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("generation_jobs.id", ondelete="CASCADE"), index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(32), index=True)
+    phase: Mapped[str] = mapped_column(String(32))
+    percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
