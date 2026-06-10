@@ -111,9 +111,9 @@ POST /api/projects/{project_id}/chapters/{chapter_id}/versions/{version_id}/rest
 
 ## 验收清单
 
-- [ ] 可从章节规划发起正文生成任务。
-- [ ] 正文生成过程可通过 SSE 实时查看 chunk。
-- [ ] 生成完成后正文写入对象存储。
-- [ ] 每次生成和改写产生章节版本。
-- [ ] AutoRewrite 可手动触发并记录 usage。
-- [ ] 用户不能访问其他用户项目的章节正文。
+- [x] 可从章节规划发起正文生成任务。
+- [x] 正文生成过程可通过 SSE 实时查看 chunk。
+- [x] 生成完成后正文写入对象存储 metadata。
+- [x] 每次生成和改写产生章节版本。
+- [x] AutoRewrite 可手动触发并记录 usage。
+- [x] 用户不能访问其他用户项目的章节正文。

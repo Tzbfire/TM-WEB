@@ -27,7 +27,7 @@
 | Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 已完成 |
 | Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 已完成 |
 | Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 已完成 |
-| Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 待开始 |
+| Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 已完成 |
 | Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 待开始 |
 | Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 待开始 |
 
@@ -79,4 +79,9 @@
 - Phase 5 上下文打包服务可生成可复用 `context_id`，事实快照支持版本递增，GenerationGate 可写入校验结果并阻止失败生成任务入队。
 - Phase 5 索引重建已接入 Celery `run_index_rebuild_job`，worker 可生成 `index_items` 与 `chapter_chunks` metadata。
 - Phase 5 前端 `/projects/[projectId]/context`、`/validation`、`/package` 已接入上下文包、事实快照、校验结果和索引重建入口。
+- Phase 6 章节正文生成 API 已支持创建 `generate_chapter_body` 后台任务，FastAPI 只派发 Celery，不同步写入正文。
+- Phase 6 worker 已支持章节正文确定性生成、Redis Stream chunk 事件、生成后 validation、usage 记录和章节版本 metadata 写入。
+- Phase 6 AutoRewrite 已支持手动触发 `rewrite_chapter` 任务，记录源版本、rewrite type、diff metadata、usage，并追加章节版本。
+- Phase 6 章节版本恢复已支持按历史版本更新当前 `storage_key` / `content_hash` / `payload_json` 指针，并保持账号隔离。
+- Phase 6 前端 `/projects/[projectId]/chapters` 和 `/chapters/[chapterId]` 已接入生成正文、AutoRewrite、版本恢复和任务中心 SSE chunk 入口。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。

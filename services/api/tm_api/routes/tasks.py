@@ -57,7 +57,10 @@ def _enqueue_job(session: Session, job: models.GenerationJob) -> None:
 
     if job.job_type == "demo_generation":
         async_result = run_demo_generation_job.delay(str(job.id))
-    elif job.job_type in services.GENERATE_JOB_TYPES.values():
+    elif (
+        job.job_type in services.GENERATE_JOB_TYPES.values()
+        or job.job_type in services.CHAPTER_JOB_TYPES
+    ):
         async_result = run_generation_job.delay(str(job.id))
     elif job.job_type == services.REBUILD_INDEX_JOB_TYPE:
         async_result = run_index_rebuild_job.delay(str(job.id))

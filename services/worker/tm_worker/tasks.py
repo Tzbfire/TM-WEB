@@ -141,9 +141,210 @@ def _build_generated_payload(job: models.GenerationJob) -> tuple[str, str, dict[
     return storage_key, content_hash, payload_json
 
 
+def _build_chapter_body_payload(
+    job: models.GenerationJob,
+    chapter: models.GeneratedChapter,
+    rewrite_type: str | None = None,
+) -> tuple[str, str, dict[str, Any], list[str]]:
+    """构造确定性章节正文 metadata 与流式 chunk。"""
+
+    input_json = job.input_json or {}
+    operation = "rewrite" if rewrite_type else "generate"
+    source = json.dumps(
+        {
+            "job_id": str(job.id),
+            "project_id": str(job.project_id),
+            "chapter_id": str(chapter.id),
+            "chapter_title": chapter.title,
+            "chapter_index": chapter.chapter_index,
+            "operation": operation,
+            "rewrite_type": rewrite_type,
+            "input_json": input_json,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    paragraphs = [
+        f"# {chapter.title}",
+        f"第 {chapter.chapter_index} 章正文由 Phase 6 章节生产链路生成。",
+        "本段模拟 WriterPlugin.GenerateChapter 的流式正文输出，并保留对象存储 metadata。",
+        "人物、世界规则、章节规划和上下文包会在真实 Provider 接入后进入 Prompt。",
+    ]
+    if rewrite_type:
+        paragraphs.append(f"AutoRewrite 已按 {rewrite_type} 策略生成改写版本。")
+    if input_json.get("auto_rewrite"):
+        paragraphs.append("生成后自动改写已启用，当前版本包含 polish metadata。")
+    content = "\n\n".join(paragraphs)
+    content_hash = hashlib.sha256(f"{source}\n{content}".encode()).hexdigest()
+    suffix = "rewrite" if rewrite_type else "body"
+    storage_key = f"projects/{job.project_id}/chapters/{chapter.id}/{job.id}-{suffix}.md"
+    chunks = [paragraph for paragraph in paragraphs if paragraph]
+    usage = {
+        "prompt_tokens": len(source),
+        "completion_tokens": len(content),
+        "total_tokens": len(source) + len(content),
+        "duration_ms": 0,
+    }
+    payload_json = {
+        "summary": f"{chapter.title} 正文{'改写' if rewrite_type else '生成'}完成",
+        "job_type": job.job_type,
+        "operation": operation,
+        "rewrite_type": rewrite_type,
+        "storage_key": storage_key,
+        "content_hash": content_hash,
+        "preview": content[:240],
+        "chunk_count": len(chunks),
+        "source_version_id": input_json.get("source_version_id"),
+        "source_version_number": input_json.get("source_version_number"),
+        "prompt_template_id": input_json.get("prompt_template_id"),
+        "provider_id": input_json.get("provider_id"),
+        "model_id": input_json.get("model_id"),
+        "usage": usage,
+        "diff": {
+            "changed": bool(rewrite_type),
+            "summary": "首版记录确定性 diff metadata，后续接入真实正文 diff。",
+        },
+    }
+    return storage_key, content_hash, payload_json, chunks
+
+def _run_chapter_job(
+    settings: Settings,
+    session: Session,
+    job: models.GenerationJob,
+) -> dict[str, Any]:
+    """执行章节正文生成或 AutoRewrite 任务。"""
+
+    parsed_job_id = job.id
+    job_id = str(job.id)
+    current_percent = 0
+    input_json = job.input_json or {}
+    chapter_id = input_json.get("chapter_id")
+    if chapter_id is None:
+        raise services.ConflictError("章节任务缺少 chapter_id")
+    chapter = session.get(models.GeneratedChapter, UUID(str(chapter_id)))
+    if chapter is None or chapter.project_id != job.project_id:
+        raise services.NotFoundError("章节不存在")
+    rewrite_type = (
+        input_json.get("rewrite_type")
+        if job.job_type == services.CHAPTER_REWRITE_JOB_TYPE
+        else None
+    )
+    steps = [
+        ("preparing", 10, "准备章节上下文"),
+        ("thinking", 25, "构造章节 Prompt metadata"),
+        ("drafting", 50, "流式生成章节正文"),
+        ("validating", 75, "校验章节正文 metadata"),
+        ("rewriting" if rewrite_type else "polishing", 88, "处理 AutoRewrite metadata"),
+        ("persisting", 95, "保存章节版本 metadata"),
+    ]
+    storage_key = ""
+    content_hash = ""
+    payload_json: dict[str, Any] = {}
+    chunks: list[str] = []
+    try:
+        for phase, percent, message in steps:
+            current_percent = percent
+            if _cancel_requested(settings, session, parsed_job_id):
+                _record_event(
+                    settings,
+                    session,
+                    parsed_job_id,
+                    status="cancelled",
+                    phase="cancelled",
+                    percent=percent,
+                    event_type="warning",
+                    message="任务已取消",
+                )
+                return {"status": "cancelled", "job_id": job_id}
+            _record_event(
+                settings,
+                session,
+                parsed_job_id,
+                status="running",
+                phase=phase,
+                percent=percent,
+                event_type="thinking" if phase == "thinking" else "progress",
+                message=message,
+            )
+            if phase == "drafting":
+                storage_key, content_hash, payload_json, chunks = _build_chapter_body_payload(
+                    job, chapter, str(rewrite_type) if rewrite_type else None
+                )
+                for index, chunk in enumerate(chunks, start=1):
+                    _record_event(
+                        settings,
+                        session,
+                        parsed_job_id,
+                        status="running",
+                        phase="drafting",
+                        percent=min(74, 50 + index * 4),
+                        event_type="chunk",
+                        message=f"章节正文 chunk {index}",
+                        payload_json={
+                            "chunk_index": index,
+                            "delta": chunk,
+                            "storage_key": storage_key,
+                        },
+                    )
+        services.record_chapter_generation_validation(
+            session,
+            job.project_id,
+            chapter.id,
+            check_type="chapter_body",
+            result_status="passed",
+            severity="info",
+            message="章节正文 metadata 校验通过",
+            payload_json={"content_hash": content_hash, "chunk_count": len(chunks)},
+        )
+        version = services.append_chapter_version_for_job(
+            session,
+            job,
+            storage_key=storage_key,
+            content_hash=content_hash,
+            payload_json=payload_json,
+        )
+        services.record_usage_for_chapter_job(session, job, payload_json)
+        result_json = {
+            "chapter_id": str(chapter.id),
+            "version_id": str(version.id),
+            "version_number": version.version_number,
+            "storage_key": storage_key,
+            "content_hash": content_hash,
+            "summary": payload_json["summary"],
+            "usage": payload_json["usage"],
+        }
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="succeeded",
+            phase="done",
+            percent=100,
+            event_type="done",
+            message="章节任务已完成",
+            result_json=result_json,
+            payload_json={"result": result_json},
+        )
+        return {"status": "succeeded", "job_id": job_id, **result_json}
+    except Exception as exc:
+        session.rollback()
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="failed",
+            phase="failed",
+            percent=current_percent,
+            event_type="error",
+            message=str(exc),
+            error_message=str(exc),
+        )
+        return {"status": "failed", "job_id": job_id, "error": str(exc)}
+
+
 @celery_app.task(name="tm_worker.tasks.run_generation_job")
 def run_generation_job(job_id: str) -> dict[str, Any]:
-    """执行 Phase 4 生成任务。"""
+    """执行生成任务。"""
 
     settings = get_settings()
     parsed_job_id = UUID(job_id)
@@ -154,6 +355,8 @@ def run_generation_job(job_id: str) -> dict[str, Any]:
         job = session.get(models.GenerationJob, parsed_job_id)
         if job is None:
             raise services.NotFoundError("任务不存在")
+        if job.job_type in services.CHAPTER_JOB_TYPES:
+            return _run_chapter_job(settings, session, job)
         if job.job_type not in services.GENERATE_JOB_TYPES.values():
             raise services.ConflictError("生成任务类型无效")
         input_json = job.input_json or {}

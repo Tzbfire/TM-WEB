@@ -183,6 +183,26 @@ export interface ChapterSummary extends GenerateArtifact {
   chapter_index: number;
 }
 
+export interface ChapterGenerateRequest {
+  title?: string | null;
+  chapter_plan_id?: string | null;
+  prompt_template_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  context_id?: string | null;
+  auto_rewrite?: boolean;
+  input_json?: Record<string, unknown>;
+}
+
+export interface ChapterRewriteRequest {
+  source_version_id?: string | null;
+  rewrite_type?: string;
+  prompt_template_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  input_json?: Record<string, unknown>;
+}
+
 export interface ChapterVersion {
   id: string;
   chapter_id: string;

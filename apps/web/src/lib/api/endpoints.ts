@@ -27,6 +27,12 @@ export const endpoints = {
     `/api/projects/${projectId}/chapters/${chapterId}`,
   chapterVersions: (projectId: string, chapterId: string) =>
     `/api/projects/${projectId}/chapters/${chapterId}/versions`,
+  chapterGenerate: (projectId: string, chapterId: string) =>
+    `/api/projects/${projectId}/chapters/${chapterId}/generate`,
+  chapterRewrite: (projectId: string, chapterId: string) =>
+    `/api/projects/${projectId}/chapters/${chapterId}/rewrite`,
+  chapterVersionRestore: (projectId: string, chapterId: string, versionId: string) =>
+    `/api/projects/${projectId}/chapters/${chapterId}/versions/${versionId}/restore`,
   contextPackages: (projectId: string) => `/api/projects/${projectId}/context/packages`,
   contextPackage: (projectId: string, contextId: string) =>
     `/api/projects/${projectId}/context/packages/${contextId}`,

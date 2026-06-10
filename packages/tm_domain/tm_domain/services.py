@@ -18,6 +18,8 @@ from tm_domain.schemas import (
     AiModelCreate,
     AiProviderCreate,
     AiProviderUpdate,
+    ChapterGenerateCreate,
+    ChapterRewriteCreate,
     ContextPackageCreate,
     DesignEntityCreate,
     DesignEntityUpdate,
@@ -69,6 +71,10 @@ CONTEXT_SOURCE_ENTITY_TYPES = (
 )
 
 REBUILD_INDEX_JOB_TYPE = "rebuild_index"
+CHAPTER_BODY_JOB_TYPE = "generate_chapter_body"
+CHAPTER_REWRITE_JOB_TYPE = "rewrite_chapter"
+CHAPTER_JOB_TYPES = {CHAPTER_BODY_JOB_TYPE, CHAPTER_REWRITE_JOB_TYPE}
+REWRITE_TYPES = {"polish", "dialogue", "scene", "emotion", "pace", "concise", "fix_validation"}
 
 TASK_STATUSES = {"queued", "running", "retrying", "succeeded", "failed", "cancelled"}
 TASK_TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
@@ -1286,6 +1292,283 @@ def list_chapter_versions(
         .where(models.ChapterVersion.chapter_id == chapter_id)
         .order_by(models.ChapterVersion.version_number.desc())
     ).all()
+
+
+def get_chapter_version(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+    version_id: UUID,
+) -> models.ChapterVersion:
+    """读取章节版本 metadata。"""
+
+    get_chapter(session, user_id, project_id, chapter_id)
+    version = session.scalar(
+        select(models.ChapterVersion).where(
+            models.ChapterVersion.chapter_id == chapter_id,
+            models.ChapterVersion.id == version_id,
+        )
+    )
+    if version is None:
+        raise NotFoundError("章节版本不存在")
+    return version
+
+
+def _validate_generation_references(
+    session: Session,
+    prompt_template_id: UUID | None,
+    provider_id: UUID | None,
+    model_id: UUID | None,
+) -> None:
+    """校验生成引用资源。"""
+
+    if provider_id is not None and session.get(models.AiProvider, provider_id) is None:
+        raise NotFoundError("AI Provider 不存在")
+    if model_id is not None and session.get(models.AiModel, model_id) is None:
+        raise NotFoundError("AI 模型不存在")
+    if (
+        prompt_template_id is not None
+        and session.get(models.PromptTemplate, prompt_template_id) is None
+    ):
+        raise NotFoundError("Prompt 模板不存在")
+
+
+def _latest_chapter_version(
+    session: Session, chapter_id: UUID
+) -> models.ChapterVersion | None:
+    """读取章节最新版本。"""
+
+    return session.scalars(
+        select(models.ChapterVersion)
+        .where(models.ChapterVersion.chapter_id == chapter_id)
+        .order_by(models.ChapterVersion.version_number.desc())
+    ).first()
+
+
+def create_chapter_generate_task(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+    data: ChapterGenerateCreate,
+) -> models.GenerationJob:
+    """创建章节正文生成任务。"""
+
+    chapter = get_chapter(session, user_id, project_id, chapter_id)
+    _validate_generation_references(
+        session, data.prompt_template_id, data.provider_id, data.model_id
+    )
+    chapter_plan_id = data.chapter_plan_id or chapter.chapter_plan_id
+    gate_input = {
+        **data.input_json,
+        "chapter_id": str(chapter.id),
+        "chapter_plan_id": str(chapter_plan_id) if chapter_plan_id else None,
+    }
+    if data.context_id:
+        get_context_package(session, user_id, project_id, data.context_id)
+        gate_input["context_id"] = data.context_id
+    run_generation_gate(
+        session,
+        user_id,
+        project_id,
+        "chapters",
+        GenerateTaskCreate(
+            title=data.title or chapter.title,
+            prompt_template_id=data.prompt_template_id,
+            provider_id=data.provider_id,
+            model_id=data.model_id,
+            input_json=gate_input,
+        ),
+    )
+    job = models.GenerationJob(
+        project_id=project_id,
+        job_type=CHAPTER_BODY_JOB_TYPE,
+        title=data.title or f"生成正文：{chapter.title}",
+        status="queued",
+        phase="preparing",
+        percent=0,
+        input_json={
+            **gate_input,
+            "chapter_id": str(chapter.id),
+            "chapter_plan_id": str(chapter_plan_id) if chapter_plan_id else None,
+            "chapter_index": chapter.chapter_index,
+            "user_id": str(user_id),
+            "auto_rewrite": data.auto_rewrite,
+            "prompt_template_id": str(data.prompt_template_id) if data.prompt_template_id else None,
+            "provider_id": str(data.provider_id) if data.provider_id else None,
+            "model_id": str(data.model_id) if data.model_id else None,
+        },
+        payload_json={},
+    )
+    session.add(job)
+    session.flush()
+    return job
+
+
+def create_chapter_rewrite_task(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+    data: ChapterRewriteCreate,
+) -> models.GenerationJob:
+    """创建章节 AutoRewrite 任务。"""
+
+    chapter = get_chapter(session, user_id, project_id, chapter_id)
+    _validate_generation_references(
+        session, data.prompt_template_id, data.provider_id, data.model_id
+    )
+    if data.rewrite_type not in REWRITE_TYPES:
+        raise ConflictError("改写类型无效")
+    source_version = (
+        get_chapter_version(session, user_id, project_id, chapter_id, data.source_version_id)
+        if data.source_version_id
+        else _latest_chapter_version(session, chapter.id)
+    )
+    if source_version is None:
+        raise ConflictError("章节没有可改写版本")
+    job = models.GenerationJob(
+        project_id=project_id,
+        job_type=CHAPTER_REWRITE_JOB_TYPE,
+        title=f"AutoRewrite：{chapter.title}",
+        status="queued",
+        phase="preparing",
+        percent=0,
+        input_json={
+            **data.input_json,
+            "chapter_id": str(chapter.id),
+            "source_version_id": str(source_version.id),
+            "source_version_number": source_version.version_number,
+            "user_id": str(user_id),
+            "rewrite_type": data.rewrite_type,
+            "prompt_template_id": str(data.prompt_template_id) if data.prompt_template_id else None,
+            "provider_id": str(data.provider_id) if data.provider_id else None,
+            "model_id": str(data.model_id) if data.model_id else None,
+        },
+        payload_json={},
+    )
+    session.add(job)
+    session.flush()
+    return job
+
+
+def append_chapter_version_for_job(
+    session: Session,
+    job: models.GenerationJob,
+    storage_key: str,
+    content_hash: str,
+    payload_json: dict[str, Any],
+) -> models.ChapterVersion:
+    """为章节任务追加版本并更新当前指针。"""
+
+    chapter_id = _input_uuid(job.input_json or {}, "chapter_id")
+    if chapter_id is None:
+        raise ConflictError("章节任务缺少 chapter_id")
+    chapter = session.scalar(
+        select(models.GeneratedChapter).where(
+            models.GeneratedChapter.project_id == job.project_id,
+            models.GeneratedChapter.id == chapter_id,
+        )
+    )
+    if chapter is None:
+        raise NotFoundError("章节不存在")
+    latest = _latest_chapter_version(session, chapter.id)
+    version_number = 1 if latest is None else latest.version_number + 1
+    version = models.ChapterVersion(
+        chapter_id=chapter.id,
+        version_number=version_number,
+        storage_key=storage_key,
+        content_hash=content_hash,
+        payload_json=payload_json,
+    )
+    chapter.status = "succeeded"
+    chapter.storage_key = storage_key
+    chapter.content_hash = content_hash
+    chapter.payload_json = payload_json
+    session.add(version)
+    session.flush()
+    return version
+
+
+def restore_chapter_version(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+    version_id: UUID,
+) -> models.GeneratedChapter:
+    """恢复章节到历史版本 metadata。"""
+
+    chapter = get_chapter(session, user_id, project_id, chapter_id)
+    version = get_chapter_version(session, user_id, project_id, chapter_id, version_id)
+    chapter.storage_key = version.storage_key
+    chapter.content_hash = version.content_hash
+    chapter.payload_json = {
+        **version.payload_json,
+        "restored_from_version_id": str(version.id),
+        "restored_from_version_number": version.version_number,
+    }
+    chapter.status = "succeeded"
+    session.flush()
+    return chapter
+
+
+def record_chapter_generation_validation(
+    session: Session,
+    project_id: UUID,
+    chapter_id: UUID,
+    check_type: str,
+    result_status: str,
+    severity: str,
+    message: str,
+    payload_json: dict[str, Any] | None = None,
+) -> models.ValidationResult:
+    """记录章节生成后校验结果。"""
+
+    return _record_validation_result(
+        session,
+        project_id,
+        target_type="chapter",
+        target_id=chapter_id,
+        check_type=check_type,
+        result_status=result_status,
+        severity=severity,
+        message=message,
+        payload_json=payload_json,
+    )
+
+
+def record_usage_for_chapter_job(
+    session: Session,
+    job: models.GenerationJob,
+    payload_json: dict[str, Any],
+) -> models.UsageRecord:
+    """记录章节生成或改写 usage。"""
+
+    input_json = job.input_json or {}
+    usage_payload = payload_json.get("usage", {})
+    provider_id = _input_uuid(input_json, "provider_id")
+    model_id = _input_uuid(input_json, "model_id")
+    user_id = _input_uuid(input_json, "user_id")
+    if user_id is None:
+        raise ConflictError("章节任务缺少 user_id")
+    usage = models.UsageRecord(
+        user_id=user_id,
+        project_id=job.project_id,
+        provider_id=provider_id,
+        model_id=model_id,
+        prompt_tokens=int(usage_payload.get("prompt_tokens", 0)),
+        completion_tokens=int(usage_payload.get("completion_tokens", 0)),
+        total_tokens=int(usage_payload.get("total_tokens", 0)),
+        duration_ms=int(usage_payload.get("duration_ms", 0)),
+        status="succeeded",
+        purpose=job.job_type,
+        payload_json={"job_id": str(job.id), "chapter_id": input_json.get("chapter_id")},
+    )
+    session.add(usage)
+    session.flush()
+    return usage
 
 
 def create_generated_result_for_job(

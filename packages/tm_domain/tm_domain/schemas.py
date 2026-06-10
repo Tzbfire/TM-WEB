@@ -369,6 +369,30 @@ class BlueprintRead(GenerateArtifactRead):
     blueprint_type: str
 
 
+class ChapterGenerateCreate(BaseModel):
+    """创建章节正文生成任务请求。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    chapter_plan_id: UUID | None = None
+    prompt_template_id: UUID | None = None
+    provider_id: UUID | None = None
+    model_id: UUID | None = None
+    context_id: str | None = Field(default=None, max_length=128)
+    auto_rewrite: bool = False
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChapterRewriteCreate(BaseModel):
+    """创建章节改写任务请求。"""
+
+    source_version_id: UUID | None = None
+    rewrite_type: str = Field(default="polish", min_length=1, max_length=64)
+    prompt_template_id: UUID | None = None
+    provider_id: UUID | None = None
+    model_id: UUID | None = None
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
 class ChapterRead(GenerateArtifactRead):
     """章节 metadata 响应。"""
 
