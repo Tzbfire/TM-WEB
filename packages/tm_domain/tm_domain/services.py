@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any, TypeVar, cast
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 from tm_ai.providers import build_adapter
 from tm_ai.runtime import ChatMessage, ChatRequest
@@ -18,6 +18,7 @@ from tm_domain.schemas import (
     AiProviderUpdate,
     DesignEntityCreate,
     DesignEntityUpdate,
+    GenerateTaskCreate,
     ProjectCreate,
     PromptTemplateUpdate,
     PromptTestRunCreate,
@@ -39,6 +40,20 @@ DESIGN_ENTITY_MODELS: dict[str, type[Any]] = {
     "module-categories": models.ModuleCategory,
 }
 
+GENERATE_ARTIFACT_MODELS: dict[str, type[models.GeneratedContentMixin]] = {
+    "outlines": models.Outline,
+    "volumes": models.VolumeDesign,
+    "chapter-plans": models.ChapterPlan,
+    "blueprints": models.Blueprint,
+}
+
+GENERATE_JOB_TYPES: dict[str, str] = {
+    "outlines": "generate_outline",
+    "volumes": "generate_volume",
+    "chapter-plans": "generate_chapter_plan",
+    "blueprints": "generate_blueprint",
+    "chapters": "generate_chapter",
+}
 
 TASK_STATUSES = {"queued", "running", "retrying", "succeeded", "failed", "cancelled"}
 TASK_TERMINAL_STATUSES = {"succeeded", "failed", "cancelled"}
@@ -178,14 +193,32 @@ def list_design_entities(
     user_id: UUID,
     project_id: UUID,
     entity_type: str,
+    search: str | None = None,
+    category: str | None = None,
+    tag: str | None = None,
 ) -> Sequence[models.ProjectEntityMixin]:
     """列出项目内设计实体。"""
 
     ensure_project_member(session, user_id, project_id)
     model = get_design_entity_model(entity_type)
-    return session.scalars(
-        select(model).where(model.project_id == project_id).order_by(model.created_at.desc())
-    ).all()
+    statement = select(model).where(model.project_id == project_id)
+    if search:
+        keyword = f"%{search}%"
+        statement = statement.where(
+            or_(model.name.ilike(keyword), model.description.ilike(keyword))
+        )
+    entities = session.scalars(statement.order_by(model.created_at.desc())).all()
+    if category is not None:
+        entities = [
+            entity for entity in entities if entity.payload_json.get("category") == category
+        ]
+    if tag is not None:
+        entities = [
+            entity
+            for entity in entities
+            if tag in cast(list[str], entity.payload_json.get("tags", []))
+        ]
+    return entities
 
 
 def create_design_entity(
@@ -639,6 +672,226 @@ def list_usage_records(session: Session, user_id: UUID) -> Sequence[models.Usage
         .where(models.UsageRecord.user_id == user_id)
         .order_by(models.UsageRecord.created_at.desc())
     ).all()
+
+
+def get_generate_artifact_model(artifact_type: str) -> type[models.GeneratedContentMixin]:
+    """根据 URL 类型获取生成结果模型。"""
+
+    model = GENERATE_ARTIFACT_MODELS.get(artifact_type)
+    if model is None:
+        raise NotFoundError("生成结果类型不存在")
+    return model
+
+
+def _input_uuid(input_json: dict[str, Any], key: str) -> UUID | None:
+    """从任务输入中读取 UUID。"""
+
+    value = input_json.get(key)
+    if value is None:
+        return None
+    return value if isinstance(value, UUID) else UUID(str(value))
+
+
+def create_generate_task(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    artifact_type: str,
+    data: GenerateTaskCreate,
+) -> models.GenerationJob:
+    """创建生成任务。"""
+
+    ensure_project_member(session, user_id, project_id)
+    job_type = GENERATE_JOB_TYPES.get(artifact_type)
+    if job_type is None:
+        raise NotFoundError("生成任务类型不存在")
+    if data.provider_id is not None and session.get(models.AiProvider, data.provider_id) is None:
+        raise NotFoundError("AI Provider 不存在")
+    if data.model_id is not None and session.get(models.AiModel, data.model_id) is None:
+        raise NotFoundError("AI 模型不存在")
+    if (
+        data.prompt_template_id is not None
+        and session.get(models.PromptTemplate, data.prompt_template_id) is None
+    ):
+        raise NotFoundError("Prompt 模板不存在")
+    title = data.title or {
+        "generate_outline": "生成大纲",
+        "generate_volume": "生成分卷设计",
+        "generate_chapter_plan": "生成章节规划",
+        "generate_blueprint": "生成蓝图",
+        "generate_chapter": "生成章节",
+    }[job_type]
+    input_json = {
+        **data.input_json,
+        "artifact_type": artifact_type,
+        "prompt_template_id": str(data.prompt_template_id) if data.prompt_template_id else None,
+        "provider_id": str(data.provider_id) if data.provider_id else None,
+        "model_id": str(data.model_id) if data.model_id else None,
+    }
+    job = models.GenerationJob(
+        project_id=project_id,
+        job_type=job_type,
+        title=title,
+        status="queued",
+        phase="preparing",
+        percent=0,
+        input_json=input_json,
+        payload_json={},
+    )
+    session.add(job)
+    session.flush()
+    return job
+
+
+def list_generate_artifacts(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    artifact_type: str,
+) -> Sequence[models.GeneratedContentMixin]:
+    """列出项目内生成结果。"""
+
+    ensure_project_member(session, user_id, project_id)
+    model = get_generate_artifact_model(artifact_type)
+    return session.scalars(
+        select(model).where(model.project_id == project_id).order_by(model.created_at.desc())
+    ).all()
+
+
+def get_generate_artifact(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    artifact_type: str,
+    artifact_id: UUID,
+) -> models.GeneratedContentMixin:
+    """读取生成结果。"""
+
+    ensure_project_member(session, user_id, project_id)
+    model = get_generate_artifact_model(artifact_type)
+    artifact = session.scalar(
+        select(model).where(model.project_id == project_id, model.id == artifact_id)
+    )
+    if artifact is None:
+        raise NotFoundError("生成结果不存在")
+    return artifact
+
+
+def list_chapters(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+) -> Sequence[models.GeneratedChapter]:
+    """列出项目内章节 metadata。"""
+
+    ensure_project_member(session, user_id, project_id)
+    return session.scalars(
+        select(models.GeneratedChapter)
+        .where(models.GeneratedChapter.project_id == project_id)
+        .order_by(
+            models.GeneratedChapter.chapter_index.asc(),
+            models.GeneratedChapter.created_at.desc(),
+        )
+    ).all()
+
+
+def get_chapter(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+) -> models.GeneratedChapter:
+    """读取章节 metadata。"""
+
+    ensure_project_member(session, user_id, project_id)
+    chapter = session.scalar(
+        select(models.GeneratedChapter).where(
+            models.GeneratedChapter.project_id == project_id,
+            models.GeneratedChapter.id == chapter_id,
+        )
+    )
+    if chapter is None:
+        raise NotFoundError("章节不存在")
+    return chapter
+
+
+def list_chapter_versions(
+    session: Session,
+    user_id: UUID,
+    project_id: UUID,
+    chapter_id: UUID,
+) -> Sequence[models.ChapterVersion]:
+    """列出章节版本 metadata。"""
+
+    get_chapter(session, user_id, project_id, chapter_id)
+    return session.scalars(
+        select(models.ChapterVersion)
+        .where(models.ChapterVersion.chapter_id == chapter_id)
+        .order_by(models.ChapterVersion.version_number.desc())
+    ).all()
+
+
+def create_generated_result_for_job(
+    session: Session,
+    job: models.GenerationJob,
+    storage_key: str,
+    content_hash: str,
+    payload_json: dict[str, Any],
+) -> models.GeneratedContentMixin | models.GeneratedChapter:
+    """为生成任务写入结果 metadata。"""
+
+    input_json = job.input_json or {}
+    common = {
+        "project_id": job.project_id,
+        "title": job.title,
+        "status": "succeeded",
+        "storage_key": storage_key,
+        "content_hash": content_hash,
+        "payload_json": payload_json,
+    }
+    artifact: models.GeneratedContentMixin | models.GeneratedChapter
+    if job.job_type == "generate_outline":
+        artifact = models.Outline(**common)
+    elif job.job_type == "generate_volume":
+        artifact = models.VolumeDesign(
+            **common,
+            outline_id=_input_uuid(input_json, "outline_id"),
+            volume_index=int(input_json.get("volume_index", 1)),
+        )
+    elif job.job_type == "generate_chapter_plan":
+        artifact = models.ChapterPlan(
+            **common,
+            volume_id=_input_uuid(input_json, "volume_id"),
+            chapter_index=int(input_json.get("chapter_index", 1)),
+        )
+    elif job.job_type == "generate_blueprint":
+        artifact = models.Blueprint(
+            **common,
+            blueprint_type=str(input_json.get("blueprint_type", "short")),
+        )
+    elif job.job_type == "generate_chapter":
+        artifact = models.GeneratedChapter(
+            **common,
+            chapter_plan_id=_input_uuid(input_json, "chapter_plan_id"),
+            chapter_index=int(input_json.get("chapter_index", 1)),
+        )
+        session.add(artifact)
+        session.flush()
+        version = models.ChapterVersion(
+            chapter_id=artifact.id,
+            version_number=1,
+            storage_key=storage_key,
+            content_hash=content_hash,
+            payload_json=payload_json,
+        )
+        session.add(version)
+        session.flush()
+        return artifact
+    else:
+        raise ConflictError("生成任务类型无效")
+    session.add(artifact)
+    session.flush()
+    return artifact
 
 
 def create_task(session: Session, user_id: UUID, data: TaskCreate) -> models.GenerationJob:

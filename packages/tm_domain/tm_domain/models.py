@@ -201,6 +201,87 @@ class GeneratedArtifact(ProjectEntityMixin, Base):
     content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
+class GeneratedContentMixin(UuidMixin, TimestampMixin):
+    """生成内容 metadata 通用字段。"""
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(180))
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class Outline(GeneratedContentMixin, Base):
+    """项目大纲 metadata。"""
+
+    __tablename__ = "outlines"
+
+
+class VolumeDesign(GeneratedContentMixin, Base):
+    """分卷设计 metadata。"""
+
+    __tablename__ = "volume_designs"
+
+    outline_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("outlines.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    volume_index: Mapped[int] = mapped_column(Integer, default=1, index=True)
+
+
+class ChapterPlan(GeneratedContentMixin, Base):
+    """章节规划 metadata。"""
+
+    __tablename__ = "chapter_plans"
+
+    volume_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("volume_designs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    chapter_index: Mapped[int] = mapped_column(Integer, default=1, index=True)
+
+
+class Blueprint(GeneratedContentMixin, Base):
+    """蓝图 metadata。"""
+
+    __tablename__ = "blueprints"
+
+    blueprint_type: Mapped[str] = mapped_column(String(64), default="short", index=True)
+
+
+class GeneratedChapter(GeneratedContentMixin, Base):
+    """生成章节 metadata。"""
+
+    __tablename__ = "generated_chapters"
+
+    chapter_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chapter_plans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    chapter_index: Mapped[int] = mapped_column(Integer, default=1, index=True)
+
+
+class ChapterVersion(UuidMixin, TimestampMixin, Base):
+    """章节版本 metadata。"""
+
+    __tablename__ = "chapter_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "chapter_id",
+            "version_number",
+            name="uq_chapter_versions_chapter_version",
+        ),
+    )
+
+    chapter_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("generated_chapters.id", ondelete="CASCADE"), index=True
+    )
+    version_number: Mapped[int] = mapped_column(Integer, default=1)
+    storage_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
 class AiProvider(UuidMixin, TimestampMixin, Base):
     """AI Provider 元数据。"""
 

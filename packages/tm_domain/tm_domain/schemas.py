@@ -323,6 +323,80 @@ class UsageSummary(BaseModel):
     records: list[UsageRecordRead]
 
 
+class GenerateTaskCreate(BaseModel):
+    """创建生成任务请求。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=180)
+    prompt_template_id: UUID | None = None
+    provider_id: UUID | None = None
+    model_id: UUID | None = None
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class GenerateArtifactRead(BaseModel):
+    """生成结果 metadata 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    title: str
+    status: str
+    storage_key: str | None
+    content_hash: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class VolumeDesignRead(GenerateArtifactRead):
+    """分卷设计响应。"""
+
+    outline_id: UUID | None
+    volume_index: int
+
+
+class ChapterPlanRead(GenerateArtifactRead):
+    """章节规划响应。"""
+
+    volume_id: UUID | None
+    chapter_index: int
+
+
+class BlueprintRead(GenerateArtifactRead):
+    """蓝图响应。"""
+
+    blueprint_type: str
+
+
+class ChapterRead(GenerateArtifactRead):
+    """章节 metadata 响应。"""
+
+    chapter_plan_id: UUID | None
+    chapter_index: int
+
+
+class ChapterVersionRead(BaseModel):
+    """章节版本 metadata 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    chapter_id: UUID
+    version_number: int
+    storage_key: str | None
+    content_hash: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChapterDetailRead(ChapterRead):
+    """章节详情响应。"""
+
+    versions: list[ChapterVersionRead] = Field(default_factory=list)
+
+
 class TaskCreate(BaseModel):
     """创建后台任务请求。"""
 

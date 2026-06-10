@@ -14,6 +14,19 @@ export const endpoints = {
   taskEvents: (jobId: string) => `/api/tasks/${jobId}/events`,
   taskCancel: (jobId: string) => `/api/tasks/${jobId}/cancel`,
   taskRetry: (jobId: string) => `/api/tasks/${jobId}/retry`,
+  designEntities: (projectId: string, entityType: string) =>
+    `/api/projects/${projectId}/design/${entityType}`,
+  designEntity: (projectId: string, entityType: string, entityId: string) =>
+    `/api/projects/${projectId}/design/${entityType}/${entityId}`,
+  generateArtifacts: (projectId: string, artifactType: string) =>
+    `/api/projects/${projectId}/generate/${artifactType}`,
+  generateTasks: (projectId: string, artifactType: string) =>
+    `/api/projects/${projectId}/generate/${artifactType}/tasks`,
+  chapters: (projectId: string) => `/api/projects/${projectId}/chapters`,
+  chapter: (projectId: string, chapterId: string) =>
+    `/api/projects/${projectId}/chapters/${chapterId}`,
+  chapterVersions: (projectId: string, chapterId: string) =>
+    `/api/projects/${projectId}/chapters/${chapterId}/versions`,
   agentRuns: "/api/agent/runs",
   agentRun: (runId: string) => `/api/agent/runs/${runId}`,
   agentRunEvents: (runId: string) => `/api/agent/runs/${runId}/events`

@@ -144,6 +144,78 @@ export interface UsageSummary {
   records: UsageRecord[];
 }
 
+export interface DesignEntity {
+  id: string;
+  project_id: string;
+  name: string;
+  description?: string | null;
+  payload_json: Record<string, unknown>;
+}
+
+export interface GenerateTaskRequest {
+  title?: string | null;
+  prompt_template_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  input_json: Record<string, unknown>;
+}
+
+export interface GenerateArtifact {
+  id: string;
+  project_id: string;
+  title: string;
+  status: string;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  outline_id?: string | null;
+  volume_id?: string | null;
+  chapter_plan_id?: string | null;
+  volume_index?: number;
+  chapter_index?: number;
+  blueprint_type?: string;
+}
+
+export interface ChapterSummary extends GenerateArtifact {
+  chapter_plan_id?: string | null;
+  chapter_index: number;
+}
+
+export interface ChapterVersion {
+  id: string;
+  chapter_id: string;
+  version_number: number;
+  storage_key?: string | null;
+  content_hash?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChapterDetail extends ChapterSummary {
+  versions: ChapterVersion[];
+}
+
+export interface TaskRead {
+  id: string;
+  project_id: string;
+  batch_id?: string | null;
+  celery_task_id?: string | null;
+  job_type: string;
+  title: string;
+  status: JobStatus;
+  phase: JobPhase;
+  percent: number;
+  input_json: Record<string, unknown>;
+  result_json?: Record<string, unknown> | null;
+  error_message?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface GenerationJobSummary {
   id: string;
   type: string;

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from tm_domain.schemas import TaskActionResult, TaskCreate, TaskRead
 from tm_shared.config import Settings
 from tm_shared.redis import create_redis_client, task_cancel_key, task_event_stream_key
-from tm_worker.tasks import run_demo_generation_job
+from tm_worker.tasks import run_demo_generation_job, run_generation_job
 
 from tm_api.deps import provide_current_user_id, provide_db_session, provide_settings
 from tm_domain import models, services
@@ -55,7 +55,12 @@ def _task_read(job: models.GenerationJob) -> TaskRead:
 def _enqueue_job(session: Session, job: models.GenerationJob) -> None:
     """提交 Celery 任务并记录 task id。"""
 
-    async_result = run_demo_generation_job.delay(str(job.id))
+    if job.job_type == "demo_generation":
+        async_result = run_demo_generation_job.delay(str(job.id))
+    elif job.job_type in services.GENERATE_JOB_TYPES.values():
+        async_result = run_generation_job.delay(str(job.id))
+    else:
+        raise services.ConflictError("任务类型无效")
     services.set_task_celery_id(session, job.id, str(async_result.id))
 
 

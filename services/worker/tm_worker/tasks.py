@@ -1,5 +1,6 @@
 """基础 Celery 任务。"""
 
+import hashlib
 import json
 import time
 from typing import Any
@@ -103,6 +104,140 @@ def _record_event(
     )
     session.commit()
     _publish_event(settings, event)
+
+
+def _build_generated_payload(job: models.GenerationJob) -> tuple[str, str, dict[str, Any]]:
+    """构造确定性生成结果 metadata。"""
+
+    input_json = job.input_json or {}
+    source = json.dumps(
+        {
+            "job_id": str(job.id),
+            "project_id": str(job.project_id),
+            "job_type": job.job_type,
+            "title": job.title,
+            "input_json": input_json,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    content_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    storage_key = f"projects/{job.project_id}/generated/{job.id}.md"
+    payload_json = {
+        "summary": f"{job.title} 已生成",
+        "job_type": job.job_type,
+        "artifact_type": input_json.get("artifact_type"),
+        "storage_key": storage_key,
+        "content_hash": content_hash,
+        "prompt_template_id": input_json.get("prompt_template_id"),
+        "provider_id": input_json.get("provider_id"),
+        "model_id": input_json.get("model_id"),
+        "usage": {
+            "prompt_tokens": len(source),
+            "completion_tokens": 128,
+            "total_tokens": len(source) + 128,
+        },
+    }
+    return storage_key, content_hash, payload_json
+
+
+@celery_app.task(name="tm_worker.tasks.run_generation_job")
+def run_generation_job(job_id: str) -> dict[str, Any]:
+    """执行 Phase 4 生成任务。"""
+
+    settings = get_settings()
+    parsed_job_id = UUID(job_id)
+    session_factory = create_session_factory(settings)
+    session = session_factory()
+    current_percent = 0
+    try:
+        job = session.get(models.GenerationJob, parsed_job_id)
+        if job is None:
+            raise services.NotFoundError("任务不存在")
+        if job.job_type not in services.GENERATE_JOB_TYPES.values():
+            raise services.ConflictError("生成任务类型无效")
+        input_json = job.input_json or {}
+        step_delay_seconds = max(0.0, float(input_json.get("step_delay_seconds", 0.0)))
+        steps = [
+            ("preparing", 10, "准备生成上下文"),
+            ("thinking", 30, "读取项目设定与 Prompt"),
+            ("drafting", 60, "生成结果草案"),
+            ("validating", 80, "校验生成 metadata"),
+            ("persisting", 95, "保存生成结果 metadata"),
+        ]
+
+        for phase, percent, message in steps:
+            current_percent = percent
+            if _cancel_requested(settings, session, parsed_job_id):
+                _record_event(
+                    settings,
+                    session,
+                    parsed_job_id,
+                    status="cancelled",
+                    phase="cancelled",
+                    percent=percent,
+                    event_type="warning",
+                    message="任务已取消",
+                )
+                return {"status": "cancelled", "job_id": job_id}
+            _record_event(
+                settings,
+                session,
+                parsed_job_id,
+                status="running",
+                phase=phase,
+                percent=percent,
+                event_type="thinking" if phase == "thinking" else "progress",
+                message=message,
+            )
+            if step_delay_seconds:
+                time.sleep(step_delay_seconds)
+
+        storage_key, content_hash, payload_json = _build_generated_payload(job)
+        artifact = services.create_generated_result_for_job(
+            session,
+            job,
+            storage_key=storage_key,
+            content_hash=content_hash,
+            payload_json=payload_json,
+        )
+        result_json = {
+            "artifact_id": str(artifact.id),
+            "artifact_type": input_json.get("artifact_type"),
+            "storage_key": storage_key,
+            "content_hash": content_hash,
+            "summary": payload_json["summary"],
+            "usage": payload_json["usage"],
+        }
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="succeeded",
+            phase="done",
+            percent=100,
+            event_type="done",
+            message="生成任务已完成",
+            result_json=result_json,
+            payload_json={"result": result_json},
+        )
+        return {"status": "succeeded", "job_id": job_id, "artifact_id": str(artifact.id)}
+    except Exception as exc:
+        session.rollback()
+        _record_event(
+            settings,
+            session,
+            parsed_job_id,
+            status="failed",
+            phase="failed",
+            percent=current_percent,
+            event_type="error",
+            message=str(exc),
+            error_message=str(exc),
+        )
+        return {"status": "failed", "job_id": job_id, "error": str(exc)}
+    finally:
+        session.close()
 
 
 @celery_app.task(name="tm_worker.tasks.run_demo_generation_job")

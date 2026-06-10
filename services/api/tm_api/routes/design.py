@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 from tm_domain.schemas import DesignEntityCreate, DesignEntityRead, DesignEntityUpdate
 
@@ -27,13 +27,18 @@ def list_design_entities(
     entity_type: str,
     user_id: Annotated[UUID, Depends(provide_current_user_id)],
     session: Annotated[Session, Depends(provide_db_session)],
+    search: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
+    tag: Annotated[str | None, Query()] = None,
 ) -> list[DesignEntityRead]:
     """列出设计实体。"""
 
     try:
         return [
             DesignEntityRead.model_validate(entity)
-            for entity in services.list_design_entities(session, user_id, project_id, entity_type)
+            for entity in services.list_design_entities(
+                session, user_id, project_id, entity_type, search, category, tag
+            )
         ]
     except services.DomainError as exc:
         raise _handle_domain_error(exc) from exc

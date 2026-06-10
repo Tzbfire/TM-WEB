@@ -25,7 +25,7 @@
 | Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 已完成 |
 | Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 已完成 |
 | Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 已完成 |
-| Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 待开始 |
+| Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 已完成 |
 | Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 待开始 |
 | Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 待开始 |
 | Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 待开始 |
@@ -70,4 +70,9 @@
 - Phase 3 内置 Prompt / Skill seed 扩展为核心 15 个 Prompt 与 3 个 Skill，并支持幂等同步。
 - Phase 3 Provider runtime 已建立 `fake`、Claude、OpenAI-compatible adapter 抽象，支持 fake streaming、health check、API key 脱敏元数据与 usage records。
 - Phase 3 Prompt 列表、详情、版本保存、测试运行、测试历史、Provider、Model、Usage 前端页面已接入真实 API。
+- Phase 4 Design / Generate 数据模型与 Alembic 迁移已补齐 `outlines`、`volume_designs`、`chapter_plans`、`blueprints`、`generated_chapters`、`chapter_versions`。
+- Phase 4 设计工作台 API 支持项目作用域 CRUD、搜索、分类与标签筛选；前端 `/projects/[projectId]/design` 已接入真实 API。
+- Phase 4 Generate API 可创建大纲、分卷、章节规划、蓝图、章节生成后台任务，并派发到 Celery `run_generation_job`。
+- Phase 4 worker 以确定性 `storage_key` / `content_hash` 写入生成结果 metadata 和章节版本 metadata，章节 API 不返回普通 `content` / `body` 字段。
+- Phase 4 前端 `/projects/[projectId]/generate`、`/chapters`、`/chapters/[chapterId]` 已展示生成结果、章节 metadata 与版本历史。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。
