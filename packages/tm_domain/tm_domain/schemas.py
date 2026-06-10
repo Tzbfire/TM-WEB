@@ -80,7 +80,247 @@ class PromptSyncResult(BaseModel):
     categories: int
     templates: int
     versions: int
+    skills: int
 
+
+class PromptVersionCreate(BaseModel):
+    """创建 Prompt 版本请求。"""
+
+    version: str = Field(min_length=1, max_length=64)
+    content: str = Field(min_length=1)
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromptTemplateUpdate(BaseModel):
+    """更新 Prompt 模板请求。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=180)
+    description: str | None = None
+
+
+class PromptVersionRead(BaseModel):
+    """Prompt 版本响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    template_id: UUID
+    version: str
+    content: str
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class PromptTemplateSummary(BaseModel):
+    """Prompt 模板摘要。"""
+
+    id: UUID
+    slug: str
+    name: str
+    description: str | None
+    category: str
+    category_slug: str
+    is_builtin: bool
+    current_version: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PromptTemplateDetail(PromptTemplateSummary):
+    """Prompt 模板详情。"""
+
+    current_version_content: str | None
+    current_version_payload: dict[str, Any] | None
+    versions: list[PromptVersionRead]
+
+
+class PromptTestRunCreate(BaseModel):
+    """创建 Prompt 测试运行请求。"""
+
+    project_id: UUID | None = None
+    provider_id: UUID | None = None
+    model_id: UUID | None = None
+    version_id: UUID | None = None
+    input_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class PromptTestResultRead(BaseModel):
+    """Prompt 测试结果响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    output_text: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class PromptTestRunRead(BaseModel):
+    """Prompt 测试运行响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    template_id: UUID
+    version_id: UUID | None
+    user_id: UUID
+    project_id: UUID | None
+    provider_id: UUID | None
+    model_id: UUID | None
+    status: str
+    duration_ms: int | None
+    input_json: dict[str, Any]
+    error_message: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    result: PromptTestResultRead | None = None
+
+
+class AiProviderCreate(BaseModel):
+    """创建 AI Provider 请求。"""
+
+    name: str = Field(min_length=1, max_length=120)
+    slug: str = Field(min_length=1, max_length=120)
+    provider_type: str = Field(default="fake", min_length=1, max_length=64)
+    base_url: str | None = Field(default=None, max_length=500)
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class AiProviderUpdate(BaseModel):
+    """更新 AI Provider 请求。"""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    base_url: str | None = Field(default=None, max_length=500)
+    status: str | None = Field(default=None, max_length=32)
+    is_enabled: bool | None = None
+    payload_json: dict[str, Any] | None = None
+
+
+class AiProviderRead(BaseModel):
+    """AI Provider 响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    slug: str
+    provider_type: str
+    base_url: str | None
+    status: str
+    is_enabled: bool
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class AiModelCreate(BaseModel):
+    """创建 AI 模型请求。"""
+
+    provider_id: UUID
+    model_name: str = Field(min_length=1, max_length=180)
+    display_name: str = Field(min_length=1, max_length=180)
+    context_window: int | None = Field(default=None, ge=1)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    supports_streaming: bool = True
+    is_default: bool = False
+    is_enabled: bool = True
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class AiModelRead(BaseModel):
+    """AI 模型响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    provider_id: UUID
+    model_name: str
+    display_name: str
+    context_window: int | None
+    max_output_tokens: int | None
+    supports_streaming: bool
+    is_default: bool
+    is_enabled: bool
+    payload_json: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+class AiApiKeyCreate(BaseModel):
+    """创建 AI API key 请求。"""
+
+    name: str = Field(min_length=1, max_length=120)
+    api_key: str = Field(min_length=1)
+    project_id: UUID | None = None
+
+
+class AiApiKeyRead(BaseModel):
+    """AI API key 元数据响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    provider_id: UUID
+    project_id: UUID | None
+    name: str
+    key_fingerprint: str
+    masked_key: str
+    status: str
+    last_used_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AiKeyHealthRead(BaseModel):
+    """AI key 健康检查响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    provider_id: UUID
+    model_id: UUID | None
+    api_key_id: UUID | None
+    status: str
+    latency_ms: int | None
+    error_summary: str | None
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class UsageRecordRead(BaseModel):
+    """AI 用量记录响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    project_id: UUID | None
+    provider_id: UUID | None
+    model_id: UUID | None
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    duration_ms: int
+    status: str
+    purpose: str
+    payload_json: dict[str, Any]
+    created_at: datetime
+
+
+class UsageSummary(BaseModel):
+    """AI 用量汇总响应。"""
+
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    total_tokens: int
+    total_duration_ms: int
+    records: list[UsageRecordRead]
 
 
 class TaskCreate(BaseModel):

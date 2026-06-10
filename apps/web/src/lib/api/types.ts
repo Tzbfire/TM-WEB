@@ -35,19 +35,113 @@ export interface ProjectSummary {
   updated_at: string;
 }
 
+export interface PromptVersion {
+  id: string;
+  template_id: string;
+  version: string;
+  content: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface PromptTemplateSummary {
   id: string;
+  slug: string;
   name: string;
+  description?: string | null;
   category: string;
+  category_slug: string;
   is_builtin: boolean;
-  is_enabled: boolean;
+  current_version?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PromptTemplateDetail extends PromptTemplateSummary {
+  current_version_content?: string | null;
+  current_version_payload?: Record<string, unknown> | null;
+  versions: PromptVersion[];
+}
+
+export interface PromptTestResult {
+  id: string;
+  run_id: string;
+  output_text: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface PromptTestRun {
+  id: string;
+  template_id: string;
+  version_id?: string | null;
+  user_id: string;
+  project_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  status: string;
+  duration_ms?: number | null;
+  input_json: Record<string, unknown>;
+  error_message?: string | null;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  result?: PromptTestResult | null;
 }
 
 export interface AiProviderSummary {
   id: string;
   name: string;
+  slug: string;
   provider_type: string;
+  base_url?: string | null;
   status: string;
+  is_enabled: boolean;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiModelSummary {
+  id: string;
+  provider_id: string;
+  model_name: string;
+  display_name: string;
+  context_window?: number | null;
+  max_output_tokens?: number | null;
+  supports_streaming: boolean;
+  is_default: boolean;
+  is_enabled: boolean;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UsageRecord {
+  id: string;
+  user_id: string;
+  project_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+  status: string;
+  purpose: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface UsageSummary {
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  total_duration_ms: number;
+  records: UsageRecord[];
 }
 
 export interface GenerationJobSummary {

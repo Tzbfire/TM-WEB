@@ -208,7 +208,10 @@ class AiProvider(UuidMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(120), unique=True)
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    provider_type: Mapped[str] = mapped_column(String(64), default="fake", index=True)
     base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    is_enabled: Mapped[bool] = mapped_column(default=True)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
@@ -221,10 +224,15 @@ class AiModel(UuidMixin, TimestampMixin, Base):
     )
 
     provider_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai_providers.id", ondelete="CASCADE")
+        ForeignKey("ai_providers.id", ondelete="CASCADE"), index=True
     )
     model_name: Mapped[str] = mapped_column(String(180))
     display_name: Mapped[str] = mapped_column(String(180))
+    context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    supports_streaming: Mapped[bool] = mapped_column(default=True)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    is_enabled: Mapped[bool] = mapped_column(default=True)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
@@ -237,11 +245,63 @@ class AiApiKey(UuidMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     provider_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("ai_providers.id", ondelete="CASCADE")
+        ForeignKey("ai_providers.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(120))
-    key_fingerprint: Mapped[str] = mapped_column(String(128))
-    status: Mapped[str] = mapped_column(String(32), default="active")
+    key_fingerprint: Mapped[str] = mapped_column(String(128), index=True)
+    masked_key: Mapped[str] = mapped_column(String(120))
+    secret_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AiKeyHealth(UuidMixin, TimestampMixin, Base):
+    """AI API key 健康检查记录。"""
+
+    __tablename__ = "ai_key_health"
+
+    provider_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="CASCADE"), index=True
+    )
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_models.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_api_keys.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="unknown", index=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class UsageRecord(UuidMixin, TimestampMixin, Base):
+    """AI 调用用量记录。"""
+
+    __tablename__ = "usage_records"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_models.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), default="succeeded", index=True)
+    purpose: Mapped[str] = mapped_column(String(64), default="prompt_test", index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 
 class PromptCategory(UuidMixin, TimestampMixin, Base):
@@ -277,10 +337,55 @@ class PromptVersion(UuidMixin, TimestampMixin, Base):
     )
 
     template_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("prompt_templates.id", ondelete="CASCADE")
+        ForeignKey("prompt_templates.id", ondelete="CASCADE"), index=True
     )
     version: Mapped[str] = mapped_column(String(64))
     content: Mapped[str] = mapped_column(Text)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class PromptTestRun(UuidMixin, TimestampMixin, Base):
+    """Prompt 测试运行。"""
+
+    __tablename__ = "prompt_test_runs"
+
+    template_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("prompt_templates.id", ondelete="CASCADE"), index=True
+    )
+    version_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("prompt_versions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    provider_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_models.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="queued", index=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    input_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
+
+
+class PromptTestResult(UuidMixin, TimestampMixin, Base):
+    """Prompt 测试结果。"""
+
+    __tablename__ = "prompt_test_results"
+
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("prompt_test_runs.id", ondelete="CASCADE"), index=True
+    )
+    output_text: Mapped[str] = mapped_column(Text)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JsonPayload, default=dict)
 
 

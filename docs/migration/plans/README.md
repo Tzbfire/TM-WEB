@@ -24,7 +24,7 @@
 | Phase 0 | [00-迁移基线与基础设施计划](./00-迁移基线与基础设施计划.md) | 建立仓库结构、隔离环境、Docker Compose、基础 CI 和开发规范 | 已完成 |
 | Phase 1 | [01-领域模型与数据库迁移计划](./01-领域模型与数据库迁移计划.md) | 建立 PostgreSQL schema、Alembic、旧 Storage 导入基础 | 已完成 |
 | Phase 2 | [02-任务系统与事件流计划](./02-任务系统与事件流计划.md) | 打通 Celery、Redis Streams、SSE、任务中心 | 已完成 |
-| Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 待开始 |
+| Phase 3 | [03-Prompt-Skill-Provider迁移计划](./03-Prompt-Skill-Provider迁移计划.md) | 迁移 Prompt/Skill，建立多 Provider LLM runtime | 已完成 |
 | Phase 4 | [04-Design与Generate业务迁移计划](./04-Design与Generate业务迁移计划.md) | 迁移设计实体、大纲、分卷、章节规划、蓝图和批量生成 | 待开始 |
 | Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 待开始 |
 | Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 待开始 |
@@ -67,6 +67,7 @@
 - Celery demo worker 可写入任务进度、生成事件、发布 Redis Stream，并支持取消与失败模拟。
 - FastAPI `/api/tasks`、`/api/tasks/{job_id}/events` SSE、取消、重试与账号隔离。
 - 前端 `/tasks` 已接入真实任务 API、SSE 事件、创建 demo 任务、取消与重试操作。
+- Phase 3 内置 Prompt / Skill seed 扩展为核心 15 个 Prompt 与 3 个 Skill，并支持幂等同步。
+- Phase 3 Provider runtime 已建立 `fake`、Claude、OpenAI-compatible adapter 抽象，支持 fake streaming、health check、API key 脱敏元数据与 usage records。
+- Phase 3 Prompt 列表、详情、版本保存、测试运行、测试历史、Provider、Model、Usage 前端页面已接入真实 API。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。
-
-下一步应进入 Phase 3：迁移 Prompt / Skill / Provider，建立多 Provider LLM runtime。

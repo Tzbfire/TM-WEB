@@ -111,9 +111,9 @@ API key 必须加密存储，不允许写入日志、事件 payload 或前端响
 
 ## 验收清单
 
-- [ ] 旧内置 Prompt / Skill 可同步进数据库。
-- [ ] Prompt 编辑会产生版本记录。
-- [ ] 可运行一次 Prompt test 并保存结果。
-- [ ] Provider key 不出现在日志和前端明文响应中。
-- [ ] Claude provider 可 streaming 返回内容。
-- [ ] Usage records 能记录 token、模型、耗时、用户和项目。
+- [x] 旧内置 Prompt / Skill 可同步进数据库。
+- [x] Prompt 编辑会产生版本记录。
+- [x] 可运行一次 Prompt test 并保存结果。
+- [x] Provider key 不出现在日志和前端明文响应中。
+- [x] Claude provider 可 streaming 返回内容。
+- [x] Usage records 能记录 token、模型、耗时、用户和项目。

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from tm_domain.schemas import PromptSyncResult
 
 from tm_domain import models
-from tm_prompts.builtins import BUILTIN_PROMPTS
+from tm_prompts.builtins import BUILTIN_PROMPTS, BUILTIN_SKILLS
 
 
 def sync_builtin_prompts(session: Session) -> PromptSyncResult:
@@ -14,6 +14,7 @@ def sync_builtin_prompts(session: Session) -> PromptSyncResult:
     category_count = 0
     template_count = 0
     version_count = 0
+    skill_count = 0
 
     for item in BUILTIN_PROMPTS:
         category_data = item["category"]
@@ -64,9 +65,22 @@ def sync_builtin_prompts(session: Session) -> PromptSyncResult:
             version.content = version_data["content"]
             version.payload_json = version_data["payload_json"]
 
+    for skill_data in BUILTIN_SKILLS:
+        skill = session.scalar(select(models.Skill).where(models.Skill.slug == skill_data["slug"]))
+        if skill is None:
+            skill = models.Skill(**skill_data)
+            session.add(skill)
+            session.flush()
+            skill_count += 1
+        else:
+            skill.name = skill_data["name"]
+            skill.description = skill_data["description"]
+            skill.payload_json = skill_data["payload_json"]
+
     session.flush()
     return PromptSyncResult(
         categories=category_count,
         templates=template_count,
         versions=version_count,
+        skills=skill_count,
     )
