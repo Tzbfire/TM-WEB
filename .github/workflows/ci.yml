@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main, phase3-prompt-provider]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Bootstrap Python environment
+        run: scripts/dev/bootstrap-python.sh
+
+      - name: Run API tests
+        run: scripts/test/run-api-tests.sh
+
+      - name: Check Alembic upgrade on empty SQLite database
+        run: |
+          TMP_DB="$(mktemp /tmp/tm-web-alembic-XXXXXX.db)"
+          DATABASE_URL="sqlite+pysqlite:///${TMP_DB}" .venv/bin/alembic -c alembic.ini upgrade head
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Enable pnpm
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run web build
+        run: scripts/test/run-web-tests.sh
+
+  compose:
+    name: Compose and production config checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Bootstrap Python environment
+        run: scripts/dev/bootstrap-python.sh
+
+      - name: Check Docker Compose config
+        run: docker compose --env-file .env.prod.example -f infra/docker-compose.yml -f infra/docker-compose.prod.yml config
+
+      - name: Check production example config is rejected until secrets are replaced
+        run: |
+          if scripts/ops/check-production-config.sh .env.prod.example; then
+            echo "Expected .env.prod.example to report placeholder risks" >&2
+            exit 1
+          fi

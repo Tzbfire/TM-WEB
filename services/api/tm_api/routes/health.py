@@ -4,7 +4,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from tm_shared.config import Settings
-from tm_shared.health import HealthResult, check_database, check_redis, check_storage
+from tm_shared.health import HealthResult, check_database, check_redis, check_storage, ready_payload
+from tm_shared.security import config_security_payload
 
 from tm_api.deps import provide_settings
 
@@ -41,3 +42,17 @@ def health_storage(settings: Annotated[Settings, Depends(provide_settings)]) -> 
     """对象存储健康检查。"""
 
     return _status_payload(check_storage(settings))
+
+
+@router.get("/health/config")
+def health_config(settings: Annotated[Settings, Depends(provide_settings)]) -> dict[str, object]:
+    """生产配置安全检查。"""
+
+    return config_security_payload(settings)
+
+
+@router.get("/health/ready")
+def health_ready(settings: Annotated[Settings, Depends(provide_settings)]) -> dict[str, object]:
+    """综合上线就绪健康检查。"""
+
+    return ready_payload(settings)

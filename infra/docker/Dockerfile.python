@@ -5,9 +5,10 @@ WORKDIR /workspace
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-COPY pyproject.toml ./
+COPY pyproject.toml alembic.ini ./
 COPY services ./services
 COPY packages ./packages
+COPY services/migrations ./services/migrations
 
 RUN python -m venv /opt/tm-web-venv \
     && /opt/tm-web-venv/bin/pip install --upgrade pip \

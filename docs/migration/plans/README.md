@@ -29,7 +29,7 @@
 | Phase 5 | [05-上下文打包校验索引计划](./05-上下文打包校验索引计划.md) | 迁移 ContentGuide、FactSnapshot、GenerationGate、索引 | 已完成 |
 | Phase 6 | [06-正文生成与AutoRewrite计划](./06-正文生成与AutoRewrite计划.md) | 迁移 WriterPlugin.GenerateChapter、AutoRewrite、章节保存 | 已完成 |
 | Phase 7 | [07-Agent工具运行时计划](./07-Agent工具运行时计划.md) | 迁移 Agent run、Tool registry、XML fallback、preview/confirm | 已完成 |
-| Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 待开始 |
+| Phase 8 | [08-上线安全运维计划](./08-上线安全运维计划.md) | 安全加固、性能、部署、备份、CI/CD、灰度发布 | 已完成 |
 
 ## 推荐执行顺序
 
@@ -89,4 +89,9 @@
 - Phase 7 XML fallback 与 CHANGES payload 已转换为受控 tool call preview，非法 payload 只记录 warning，不直接写库。
 - Phase 7 FastAPI 已接入 `/api/agent/runs`、SSE events、messages、cancel、confirm/reject，并由 worker 执行首轮只读分析。
 - Phase 7 前端 `/agent` 已接入真实 Agent run API、SSE 事件、消息发送和 Tool call 确认 / 拒绝操作。
+- Phase 8 已新增 `.env.prod.example`、生产配置安全检查和 `scripts/ops/check-production-config.sh`，可识别开发默认密钥、占位符和本地域名风险且不泄露敏感值。
+- Phase 8 FastAPI 已新增 `/api/health/config` 与 `/api/health/ready`，聚合数据库、Redis、对象存储和配置安全检查。
+- Phase 8 已补齐生产 Docker Compose、Nginx 反向代理、API / worker / web 生产镜像构建和健康检查配置。
+- Phase 8 已新增 PostgreSQL 与对象存储备份恢复脚本，并补齐部署、备份恢复、回滚、安全清单、运维排障和事故响应 runbook。
+- Phase 8 已新增 GitHub Actions CI，覆盖后端测试、前端构建、Alembic 空库升级、生产 Compose 配置解析和生产示例配置风险检测。
 - `scripts/test/run-api-tests.sh`、`scripts/test/run-web-tests.sh` 与 Alembic 空库升级验证通过。

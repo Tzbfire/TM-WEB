@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from tm_shared.config import Settings
+from tm_shared.security import check_production_config
 
 
 @dataclass(frozen=True)
@@ -85,3 +86,34 @@ def check_storage(settings: Settings) -> HealthResult:
         return "storage bucket ok"
 
     return _safe_check(run)
+
+
+def check_config_security(settings: Settings) -> HealthResult:
+    """检查生产配置是否存在高风险项。"""
+
+    risks = check_production_config(settings)
+    if risks:
+        return HealthResult(status="error", detail=f"production config has {len(risks)} risk(s)")
+    return HealthResult(status="ok", detail="configuration security ok")
+
+
+def ready_checks(settings: Settings) -> dict[str, HealthResult]:
+    """执行上线就绪所需的综合健康检查。"""
+
+    return {
+        "database": check_database(settings),
+        "redis": check_redis(settings),
+        "storage": check_storage(settings),
+        "config": check_config_security(settings),
+    }
+
+
+def ready_payload(settings: Settings) -> dict[str, Any]:
+    """生成综合健康检查响应。"""
+
+    checks = ready_checks(settings)
+    status = "ok" if all(result.ok for result in checks.values()) else "error"
+    return {
+        "status": status,
+        "checks": {name: result.to_dict() for name, result in checks.items()},
+    }
